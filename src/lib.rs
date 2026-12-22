@@ -77,56 +77,61 @@ pub fn validate(data: &Value, schema: &Value) -> Result<ValidationOutcome, Valid
 
 #[cfg(test)]
 mod test {
-    use std::fs::File;
+    use {super::*, serde_json::json, std::assert_matches};
 
-use serde_json::json;
-
-use super::*;
+    fn schema() -> Value {
+        json!({
+            "anyOf": [
+                { "type": "integer" },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["min", "max"],
+                    "properties": {
+                        "min": { "type": "integer" },
+                        "max": { "type": "integer" }
+                    }
+                }
+            ]
+        })
+    }
 
     #[test]
-    fn really_go() {
-        let sch_file =
-            File::open("../azurite-vtt/globals/resources/facets/_schemas/_common/_numbers.json")
-                .map_err(|e| ValidationError::InvalidSchema {
-                    diagnostics: vec![
-                        ValidationDiagnostic::builder()
-                            .message(e.to_string())
-                            .build(),
-                    ],
-                })
-                .expect("An error occured");
-        // println!("sch_file: {sch_file:?}");
-        let schema: Value = serde_json::from_reader(sch_file)
-            .map_err(|e| ValidationError::InvalidSchema {
-                diagnostics: vec![
-                    ValidationDiagnostic::builder()
-                        .message(e.to_string())
-                        .build(),
-                ],
-            })
-            .expect("An error occured");
-        // println!("schema: {schema:?}");
-
-        let mut result: Result<ValidationOutcome, ValidationError>;
-        result = validate(&json!(1), &schema);
-        assert!(matches!(result, Ok(ValidationOutcome::Valid)));
-        result = validate(&json!(0.5), &schema);
-        assert!(matches!(result, Ok(ValidationOutcome::InvalidData { .. })));
-        result = validate(&json!(0), &schema);
-        assert!(matches!(result, Ok(ValidationOutcome::Valid)));
-        result = validate(&json!(-0.5), &schema);
-        assert!(matches!(result, Ok(ValidationOutcome::InvalidData { .. })));
-        result = validate(&json!(-1), &schema);
-        assert!(matches!(result, Ok(ValidationOutcome::Valid)));
+    // TODO: replace with proptest tests (maybe?)
+    fn valid_data() {
+        assert_matches!(validate(&json!(1), &schema()), Ok(ValidationOutcome::Valid));
+        assert_matches!(validate(&json!(0), &schema()), Ok(ValidationOutcome::Valid));
+        assert_matches!(validate(&json!(-1), &schema()), Ok(ValidationOutcome::Valid));
 
         for max in -2..=2 {
             for min in -2..=2 {
-                result = validate(&json!({"min": min, "max": max}), &schema);
-                assert!(matches!(result, Ok(ValidationOutcome::Valid)))
+                assert_matches!(validate(&json!({"min": min, "max": max}), &schema()), Ok(ValidationOutcome::Valid))
             }
         }
+    }
 
-        result = validate(&json!({"type": 1}), &schema);
-        assert!(matches!(result, Ok(ValidationOutcome::InvalidData { .. })));
+    // TODO: replace with proptest tests
+    #[test]
+    fn invalid_data() {
+        // Non-integer numbers not allowed
+        assert_matches!(validate(&json!(0.5), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+        assert_matches!(validate(&json!(-0.5), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+        // Arrays not allowed
+        assert_matches!(validate(&json!([]), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+        // String not allowed
+        assert_matches!(validate(&json!(""), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+        // Objects missing a "min" and "max" key not allowed
+        assert_matches!(validate(&json!({}), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+        assert_matches!(validate(&json!({"min": 1}), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+        assert_matches!(validate(&json!({"max": 1}), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+            // Incorrect value types
+        assert_matches!(validate(&json!({"min": "1", "max": 1}), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+        assert_matches!(validate(&json!({"min": 1, "max": "1"}), &schema()), Ok(ValidationOutcome::InvalidData { .. }));
+    }
+
+    #[test]
+    fn invalid_schema() {
+        assert_matches!(validate(&json!(1), &json!({"type": 1})), Err(ValidationError::InvalidSchema { .. }));
+        assert_matches!(validate(&json!(1), &json!({"properties": true})), Err(ValidationError::InvalidSchema { .. }));
     }
 }
