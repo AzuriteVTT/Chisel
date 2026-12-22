@@ -1,10 +1,18 @@
-use {bon::Builder, serde_json::Value, thiserror::Error};
+use {
+    bon::Builder,
+    serde::Serialize,
+    serde_json::{Value, json},
+    thiserror::Error,
+};
 
 pub trait HasDiagnostics {
     fn diagnostics(&self) -> &[ValidationDiagnostic];
 }
+pub trait ToJson {
+    fn to_value(&self) -> Value;
+}
 
-#[derive(Debug, Builder, PartialEq, Eq)]
+#[derive(Debug, Builder, PartialEq, Eq, Serialize)]
 pub struct ValidationDiagnostic {
     #[builder(default = "", into)]
     pub instance_path: String,
@@ -38,6 +46,17 @@ impl HasDiagnostics for ValidationOutcome {
     }
 }
 
+impl ToJson for ValidationOutcome {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Valid => json!({"status": "valid", "diagnostics": []}),
+            Self::InvalidData { diagnostics } => {
+                json!({"status": "invalid_data", "diagnostics": diagnostics})
+            }
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ValidationError {
     #[error("Invalid schema: {:?}", diagnostics)]
@@ -50,6 +69,16 @@ impl HasDiagnostics for ValidationError {
     fn diagnostics(&self) -> &[ValidationDiagnostic] {
         match self {
             Self::InvalidSchema { diagnostics } => diagnostics,
+        }
+    }
+}
+
+impl ToJson for ValidationError {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::InvalidSchema { diagnostics } => {
+                json!({"status": "invalid_schema", "diagnostics": diagnostics})
+            }
         }
     }
 }

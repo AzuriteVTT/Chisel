@@ -1,5 +1,6 @@
 use {
-    clap::{Parser, Subcommand},
+    chisel::ToJson,
+    clap::{Parser, Subcommand, ValueEnum},
     serde_json::{Value, from_reader},
     std::{
         fs::File,
@@ -14,6 +15,8 @@ use {
 struct Args {
     #[command(subcommand)]
     command: Commands,
+    #[arg(short, long, value_enum, global=true, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
 }
 
 #[derive(Debug, Subcommand)]
@@ -55,6 +58,12 @@ impl JsonLoadError {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum OutputFormat {
+    Text,
+    Json,
+}
+
 fn load_json(path: impl AsRef<Path>) -> Result<Value, JsonLoadError> {
     let path = path.as_ref();
     let file = File::open(path).map_err(|source| JsonLoadError::new_io(path, source))?;
@@ -62,7 +71,11 @@ fn load_json(path: impl AsRef<Path>) -> Result<Value, JsonLoadError> {
     Ok(json)
 }
 
-fn run_validate(schema: impl AsRef<Path>, data: impl AsRef<Path>) -> ExitCode {
+fn run_validate(
+    schema: impl AsRef<Path>,
+    data: impl AsRef<Path>,
+    format: OutputFormat,
+) -> ExitCode {
     let (schema, data) = (schema.as_ref(), data.as_ref());
     let s = match load_json(schema) {
         Ok(v) => v,
@@ -79,10 +92,17 @@ fn run_validate(schema: impl AsRef<Path>, data: impl AsRef<Path>) -> ExitCode {
         }
     };
     match chisel::validate(&d, &s) {
-        Ok(chisel::ValidationOutcome::Valid) => ExitCode::SUCCESS,
-        Ok(chisel::ValidationOutcome::InvalidData { diagnostics })
-        | Err(chisel::ValidationError::InvalidSchema { diagnostics }) => {
-            eprintln!("{diagnostics:?}");
+        // Ok(chisel::ValidationOutcome::Valid) => ExitCode::SUCCESS,
+        Ok(outcome @ chisel::ValidationOutcome::Valid) => {
+            println!("{:#}", outcome.to_value());
+            ExitCode::SUCCESS
+        }
+        Ok(outcome @ chisel::ValidationOutcome::InvalidData { .. }) => {
+            println!("{:#}", outcome.to_value());
+            ExitCode::from(1)
+        }
+        Err(outcome @ chisel::ValidationError::InvalidSchema { .. }) => {
+            println!("{:#}", outcome.to_value());
             ExitCode::from(2)
         }
     }
@@ -90,9 +110,9 @@ fn run_validate(schema: impl AsRef<Path>, data: impl AsRef<Path>) -> ExitCode {
 
 fn main() -> ExitCode {
     human_panic::setup_panic!();
-    
+
     let args = Args::parse();
     match args.command {
-        Commands::Validate { schema, data } => run_validate(schema, data),
+        Commands::Validate { schema, data } => run_validate(schema, data, args.format),
     }
 }
