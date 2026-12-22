@@ -32,7 +32,7 @@ Chisel is built with the VTT [Azurite](https://github.com/Godzilla1005/azurite-v
 5. **Interoperability**: Chisel produces machine-readable results and
    diagnostics suitable for consumption by other applications.
 6. **Independence**: Though intentionally built for Azurite, Chisel must remain
-   useful without Azurite.
+   useful without Azurite/for general use.
 
 ## Core Vocabulary
 
@@ -210,8 +210,10 @@ errors remains to be defined.
 ### Example
 
 Armor Class in D&D can be modelled as a Rule with two Groups: `base`,
-containing alternative calculations, and `bonus`, containing additive modifiers.
-The value of the Rule is the sum of the resolved values of these Groups.
+containing alternative calculations (players are provided one or more ways to
+calculate their Armor Class, in which only one may be chosen), and `bonus`,
+containing additive modifiers that are not mutually exclusive. The value of the
+Rule is the sum of the resolved values of these Groups.
 
 The following JSON is illustrative of the model; it is not a finalised schema
 or a commitment to the syntax of the expression language.
@@ -291,18 +293,18 @@ Facets supply the Contributions.
 Chisel is responsible for understanding and evaluating game-system data, not
 for applying that data within a tabletop session.
 
-| Responsibility                            | Chisel | Azurite |
-| ----------------------------------------- | ------ | ------- |
-| JSON Schema validation                    | Yes    |         |
-| Registry and Reference resolution         | Yes    |         |
-| Expression evaluation                     | Yes    |         |
-| Rule and Contribution resolution          | Yes    |         |
-| Dice evaluation                           | Yes    |         |
-| Presenting game data and character sheets |        | Yes     |
-| Obtaining player decisions                |        | Yes     |
-| Managing multiplayer permissions          |        | Yes     |
-| Updating game state                       |        | Yes     |
-| Persisting game state                     |        | Yes     |
+| Responsibility                            | Software |
+| ----------------------------------------- | -------- |
+| Dice evaluation                           | Chisel   |
+| Expression evaluation                     | Chisel   |
+| JSON Schema validation                    | Chisel   |
+| Managing multiplayer permissions          | Azurite  |
+| Obtaining player decisions                | Azurite  |
+| Persisting game state                     | Azurite  |
+| Presenting game data and character sheets | Azurite  |
+| Registry and Reference resolution         | Chisel   |
+| Rule and Contribution resolution          | Chisel   |
+| Updating game state                       | Azurite  |
 
 Azurite may supply existing game state to Chisel as Context and consume its
 results without delegating ownership of that state to Chisel. Chisel's initial
@@ -311,12 +313,11 @@ applying persistent changes to it.
 
 ## MVP Scope
 
-The following are proposed development milestones. Their order is
-preliminary and does not prescribe an implementation structure.
+The following are proposed development milestones; their order is preliminary.
 
 1. **Structural validation**: Load JSON data and schemas, resolve schema
-   references, validate the data against its schema, and return useful
-   machine-readable diagnostics.
+   references, validate the data against its schema, and return useful machine-
+   readable diagnostics.
 2. **Core Expression evaluation**: Evaluate literals, arithmetic, comparisons,
    logical operators, and supported functions.
 3. **Contextual evaluation**: Access and traverse contextual JSON values,
@@ -343,19 +344,19 @@ Chisel's initial scope does not include the following:
 The conceptual architecture is established, but the following details
 remain undecided:
 
-- The choice of programming language and libraries.
-- The precise schemas for Root Facets, namespace registrations, and other
+- [x] The choice of programming language and libraries.
+- [ ] The precise schemas for Root Facets, namespace registrations, and other
   Chisel-specific metadata, including how schema versions are represented.
-- The grammar, syntax, and supported value types of the Expression language.
-- How relevant Member Facets are identified and supplied as Context.
-- Whether References are resolved explicitly, implicitly, or through a
+- [ ] The grammar, syntax, and supported value types of the Expression language.
+- [ ] How relevant Member Facets are identified and supplied as Context.
+- [ ] Whether References are resolved explicitly, implicitly, or through a
   combination of both mechanisms.
-- The precise set of native Policies, their input and output types, treatment
+- [ ] The precise set of native Policies, their input and output types, treatment
   of empty Groups, defaults, and error semantics.
-- How selections are represented, how individual Contributions are identified,
+- [ ] How selections are represented, how individual Contributions are identified,
   and what diagnostics and provenance are returned.
-- Handling of cyclic References and cyclic Rule dependencies.
-- The CLI interface, structured output format, and integration mechanism
+- [ ] Handling of cyclic References and cyclic Rule dependencies.
+- [ ] The CLI interface, structured output format, and integration mechanism
   between Chisel and Azurite.
 
 These details may be decided independently as the corresponding milestones

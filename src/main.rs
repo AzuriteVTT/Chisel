@@ -1,4 +1,2 @@
-mod lib;
-
 fn main() {
 }
