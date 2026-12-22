@@ -1,11 +1,12 @@
 use {
     clap::{Parser, Subcommand},
-    serde_json::Value,
+    serde_json::{Value, from_reader},
     std::{
         fs::File,
         path::{Path, PathBuf},
         process::ExitCode,
     },
+    thiserror::Error,
 };
 
 #[derive(Debug, Parser)]
@@ -24,47 +25,72 @@ pub enum Commands {
     },
 }
 
+#[derive(Debug, Error)]
+pub enum JsonLoadError {
+    #[error("Unable to open {path}: {source}")]
+    IoError {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("Unable to convert {path} to JSON: {source}")]
+    ParseError {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+impl JsonLoadError {
+    fn new_io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
+        Self::IoError {
+            path: path.as_ref().to_path_buf(),
+            source,
+        }
+    }
+
+    fn new_parse(path: impl AsRef<Path>, source: serde_json::Error) -> Self {
+        Self::ParseError {
+            path: path.as_ref().to_path_buf(),
+            source,
+        }
+    }
+}
+
+fn load_json(path: impl AsRef<Path>) -> Result<Value, JsonLoadError> {
+    let path = path.as_ref();
+    let file = File::open(path).map_err(|source| JsonLoadError::new_io(path, source))?;
+    let json = from_reader(file).map_err(|source| JsonLoadError::new_parse(path, source))?;
+    Ok(json)
+}
+
 fn run_validate(schema: impl AsRef<Path>, data: impl AsRef<Path>) -> ExitCode {
     let (schema, data) = (schema.as_ref(), data.as_ref());
-    let sf = match File::open(schema) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("Unable to open {}: {e}", schema.display());
-            return ExitCode::from(2);
-        }
-    };
-    let df = match File::open(data) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("Unable to open {}: {e}", data.display());
-            return ExitCode::from(2);
-        }
-    };
-    let s: Value = match serde_json::from_reader(sf) {
+    let s = match load_json(schema) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("Unable to convert schema to JSON: {e}");
+            eprintln!("{e:?}");
             return ExitCode::from(1);
         }
     };
-    let d: Value = match serde_json::from_reader(df) {
+    let d = match load_json(data) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("Unable to convert data to JSON: {e}");
+            eprintln!("{e:?}");
             return ExitCode::from(1);
         }
     };
     match chisel::validate(&d, &s) {
-        Ok(chisel::ValidationOutcome::Valid) => return ExitCode::SUCCESS,
+        Ok(chisel::ValidationOutcome::Valid) => ExitCode::SUCCESS,
         Ok(chisel::ValidationOutcome::InvalidData { diagnostics })
         | Err(chisel::ValidationError::InvalidSchema { diagnostics }) => {
             eprintln!("{diagnostics:?}");
-            return ExitCode::from(2);
+            ExitCode::from(2)
         }
     }
 }
 
 fn main() -> ExitCode {
+    human_panic::setup_panic!();
+    
     let args = Args::parse();
     match args.command {
         Commands::Validate { schema, data } => run_validate(schema, data),
