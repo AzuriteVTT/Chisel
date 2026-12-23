@@ -27,7 +27,7 @@ fn write_temp_files(
 }
 
 // Builds the following CLI command:
-// chisel validate --format <format> --schema <schema_path> <data_path>
+// chisel validate --format <format> --schema-file <schema_path> <data_path>
 #[builder]
 fn cmd(
     schema_path: impl AsRef<Path>,
@@ -41,8 +41,9 @@ fn cmd(
         cmd.arg("--format").arg(format);
     }
 
-    cmd.arg("--schema")
+    cmd.arg("--schema-file")
         .arg(schema_path.as_ref())
+        .arg("--data-file")
         .arg(data_path.as_ref());
 
     cmd
@@ -198,15 +199,16 @@ fn missing_required_argument() {
         .arg("validate")
         .arg("--format")
         .arg("json")
-        .arg("--schema")
+        .arg("--schema-file")
         .arg(schema)
-        // .args("data")
+        // .args("--data-file")
+        // .arg(data)
         .assert()
         .code(2)
         .stdout("");
 
     let stderr = String::from_utf8_lossy(&result.get_output().stderr);
-    assert!(stderr.contains("<DATA>"), "{stderr}");
+    assert!(stderr.contains("--data-file"), "{stderr}");
 }
 
 #[test]
@@ -309,8 +311,9 @@ fn global_format_before_subcommand() {
     let (_dir, schema, data) = write_temp_files(r#"{"type": "integer"}"#, "42");
 
     let result = cargo_bin_cmd!("chisel")
-        .args(["--format", "json", "validate", "--schema"])
+        .args(["--format", "json", "validate", "--schema-file"])
         .arg(&schema)
+        .arg("--data-file")
         .arg(&data)
         .assert()
         .code(0)
@@ -320,4 +323,39 @@ fn global_format_before_subcommand() {
         json_response(&result),
         json!({"status": "valid", "diagnostics": []})
     );
+}
+
+#[test]
+fn validation_input_sources() {
+    let (_dir, schema, data) = write_temp_files(r#"{"type": "integer"}"#, "42");
+
+    for schema_is_file in [true, false] {
+        for data_is_file in [true, false] {
+            let mut cmd = cargo_bin_cmd!("chisel");
+
+            cmd.args(["validate", "--format", "json"]);
+
+            if schema_is_file {
+                cmd.arg("--schema-file").arg(&schema);
+            } else {
+                cmd.arg("--schema-json").arg(r#"{"type": "integer"}"#);
+            }
+
+            if data_is_file {
+                cmd.arg("--data-file").arg(&data);
+            } else {
+                cmd.arg("--data-json").arg("42");
+            }
+
+            let result = cmd.assert().code(0).stderr("");
+
+            assert_eq!(
+                json_response(&result),
+                json!({
+                    "status": "valid",
+                    "diagnostics": []
+                })
+            );
+        }
+    }
 }

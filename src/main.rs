@@ -3,11 +3,11 @@
 mod errors;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use chisel::{HasDiagnostics, ToJson, ValidationError, ValidationOutcome};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use serde_json::Value;
 
 use crate::errors::{ChiselExitCode, JsonLoadError};
@@ -27,14 +27,41 @@ struct Args {
 /// The available subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Validate a JSON data file against a JSON Schema.
+    #[command(
+        // Exactly one of "--schema_file" and "--schema_json" is required
+        group(
+            ArgGroup::new("schema_source")
+                .required(true)
+                .multiple(false)
+                .args(["schema_file", "schema_json"])
+        ),
+        // Exactly one of "--data_file" and "--data_json" is required
+        group(
+            ArgGroup::new("data_source")
+                .required(true)
+                .multiple(false)
+                .args(["data_file", "data_json"])
+        )
+    )]
     Validate {
         /// Path to the JSON Schema file.
-        #[arg(short, long)]
-        schema: PathBuf,
-        /// Path to the JSON data file to validate.
-        data: PathBuf,
+        #[arg(long)]
+        schema_file: Option<PathBuf>,
+        /// A JSON Schema supplied directly.
+        #[arg(long)]
+        schema_json: Option<String>,
+        /// Path to the JSON data file.
+        #[arg(long)]
+        data_file: Option<PathBuf>,
+        /// JSON data supplied directly.
+        #[arg(long)]
+        data_json: Option<String>,
     },
+}
+
+pub enum InputSource {
+    File(PathBuf),
+    Json(String),
 }
 
 /// How results are printed.
@@ -48,15 +75,24 @@ pub enum OutputFormat {
 
 /// Opens and parses a JSON file, mapping I/O and parse failures to
 /// `JsonLoadError`.
-///
-/// # Parameters
-///
-/// - `path`: [`impl AsRef<Path>`] - The path to the JSON file to load.
-fn load_json(path: impl AsRef<Path>) -> Result<Value, JsonLoadError> {
-    let path = path.as_ref();
-    let bytes = fs::read(path).map_err(|e| JsonLoadError::new_io(path, e))?;
-    let json = serde_json::from_slice(&bytes).map_err(|e| JsonLoadError::new_parse(path, e))?;
-    Ok(json)
+fn load_json(input: &InputSource) -> Result<Value, JsonLoadError> {
+    match input {
+        InputSource::File(path) => {
+            let bytes = fs::read(path).map_err(|e| JsonLoadError::io(path, e))?;
+            let json =
+                serde_json::from_slice(&bytes).map_err(|e| JsonLoadError::file_parse(path, e))?;
+            Ok(json)
+        },
+        InputSource::Json(text) => serde_json::from_str(text).map_err(JsonLoadError::inline_parse),
+    }
+}
+
+fn print_load_error(error: &JsonLoadError, format: OutputFormat) -> ChiselExitCode {
+    match format {
+        OutputFormat::Json => println!("{:#}", error.to_value()),
+        OutputFormat::Text => eprintln!("{error}"),
+    }
+    error.exit_code()
 }
 
 /// Prints a validation report in the requested format.
@@ -97,12 +133,14 @@ fn print_report(
     code
 }
 
-fn print_load_error(error: &JsonLoadError, format: OutputFormat) -> ChiselExitCode {
-    match format {
-        OutputFormat::Json => println!("{:#}", error.to_value()),
-        OutputFormat::Text => eprintln!("{error}"),
+fn select_source(file: Option<PathBuf>, json: Option<String>) -> Option<InputSource> {
+    match (file, json) {
+        // clap should prevent both flags from being invoked before reaching this function, but
+        // we'll leave this little guard here as extra security
+        (Some(path), None) => Some(InputSource::File(path)),
+        (None, Some(payload)) => Some(InputSource::Json(payload)),
+        _ => None,
     }
-    error.exit_code()
 }
 
 /// Loads the schema and data, validates, and prints the resulting report.
@@ -112,17 +150,13 @@ fn print_load_error(error: &JsonLoadError, format: OutputFormat) -> ChiselExitCo
 /// - `schema`: [`impl AsRef<Path>`] - The path to the JSON Schema file.
 /// - `data`: [`impl AsRef<Path>`] - The path to the JSON data file to validate.
 /// - `format`: [`OutputFormat`] - How the report should be rendered.
-fn run_validate(
-    schema: impl AsRef<Path>,
-    data: impl AsRef<Path>,
-    format: OutputFormat,
-) -> ChiselExitCode {
-    let (schema, data) = (schema.as_ref(), data.as_ref());
-    let s = match load_json(schema) {
+fn run_validate(schema: InputSource, data: InputSource, format: OutputFormat) -> ChiselExitCode {
+    // let (schema, data) = (schema.as_ref(), data.as_ref());
+    let s = match load_json(&schema) {
         Ok(s) => s,
         Err(e) => return print_load_error(&e, format),
     };
-    let d = match load_json(data) {
+    let d = match load_json(&data) {
         Ok(s) => s,
         Err(e) => return print_load_error(&e, format),
     };
@@ -151,6 +185,19 @@ fn main() -> ExitCode {
 
     let args = Args::parse();
     match args.command {
-        Commands::Validate { schema, data } => run_validate(schema, data, args.format).into(),
+        Commands::Validate {
+            schema_file,
+            schema_json,
+            data_file,
+            data_json,
+        } => {
+            let schema = select_source(schema_file, schema_json);
+            let data = select_source(data_file, data_json);
+
+            match (schema, data) {
+                (Some(schema), Some(data)) => run_validate(schema, data, args.format).into(),
+                _ => ChiselExitCode::InvalidArguments.into(),
+            }
+        },
     }
 }

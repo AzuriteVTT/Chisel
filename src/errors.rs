@@ -40,10 +40,12 @@ pub enum JsonLoadError {
     },
     /// The file was read successfully but its contents were not valid JSON.
     #[error("Unable to parse {path} as JSON: {source}")]
-    ParseError {
+    FileParseError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("Unable to parse supplied text as JSON: {source}")]
+    InlineParseError { source: serde_json::Error },
 }
 
 // Renders load errors as JSON for the `--format json` output.
@@ -55,10 +57,14 @@ impl ToJson for JsonLoadError {
                 "path": path.to_string_lossy(),
                 "message": source.to_string(),
             }),
-            Self::ParseError { path, source } => json!({
-                "status": "json_parse_error",
+            Self::FileParseError { path, source } => json!({
+                "status": "file_json_parse_error",
                 "path": path.to_string_lossy(),
                 "message": source.to_string(),
+            }),
+            Self::InlineParseError { source } => json!({
+                "status": "inline_json_parse_error",
+                "message": source.to_string()
             }),
         }
     }
@@ -71,30 +77,42 @@ impl JsonLoadError {
     ///
     /// - `path`: [`impl AsRef<Path>`](Path) - The path that could not be opened.
     /// - `source`: [`std::io::Error`] - The underlying I/O error.
-    pub fn new_io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
+    pub fn io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
         Self::IoError {
             path: path.as_ref().to_path_buf(),
             source,
         }
     }
 
-    /// Builds a [`ParseError`](Self::ParseError) variant for the given path and JSON error.
+    /// Builds a [`FileParseError`](Self::FileParseError) variant for the given path and JSON
+    /// error.
     ///
     /// # Parameters
     ///
     /// - `path`: [`impl AsRef<Path>`](Path) - The path that could not be parsed.
     /// - `source`: [`serde_json::Error`] - The underlying parse error.
-    pub fn new_parse(path: impl AsRef<Path>, source: serde_json::Error) -> Self {
-        Self::ParseError {
+    pub fn file_parse(path: impl AsRef<Path>, source: serde_json::Error) -> Self {
+        Self::FileParseError {
             path: path.as_ref().to_path_buf(),
             source,
         }
     }
 
+    /// Builds a [`InlineParseError`](Self::InlineParseError) variant for the given path and JSON
+    /// error.
+    ///
+    /// # Parameters
+    ///
+    /// - `path`: [`impl AsRef<Path>`](Path) - The path that could not be parsed.
+    /// - `source`: [`serde_json::Error`] - The underlying parse error.
+    pub fn inline_parse(source: serde_json::Error) -> Self { Self::InlineParseError { source } }
+
     pub fn exit_code(&self) -> ChiselExitCode {
         match self {
             Self::IoError { .. } => ChiselExitCode::IoError,
-            Self::ParseError { .. } => ChiselExitCode::JsonParseError,
+            Self::FileParseError { .. } | Self::InlineParseError { .. } => {
+                ChiselExitCode::JsonParseError
+            },
         }
     }
 }
