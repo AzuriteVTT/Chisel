@@ -1,25 +1,40 @@
-use {
-    bon::Builder,
-    serde::Serialize,
-    serde_json::{Value, json},
-    thiserror::Error,
-};
+//! JSON Schema validation for Chisel.
+//!
+//! *Chisel* is a game system-agnostic tool for validating structured data.
+//! This crate validates JSON data against JSON Schemas and returns human- and
+//! machine-readable diagnostics that other applications (such as a VTT) can
+//! consume directly.
 
+use bon::Builder;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::fmt::Display;
+use thiserror::Error;
+
+/// Provides access to the validation diagnostics an item may carry.
 pub trait HasDiagnostics {
+    /// Returns the diagnostics associated with this item (possibly empty).
     fn diagnostics(&self) -> &[ValidationDiagnostic];
 }
+
+/// Serialises an item into a `serde_json::Value` for structured output.
 pub trait ToJson {
+    /// Returns this item represented as a JSON value.
     fn to_value(&self) -> Value;
 }
 
-#[derive(Debug, Builder, PartialEq, Eq, Serialize)]
+/// A single validation problem, located within the validated data.
+#[derive(Builder, Debug, Eq, PartialEq, Serialize)]
 pub struct ValidationDiagnostic {
+    /// JSON Pointer path to the offending value; empty means the document root.
     #[builder(default = "", into)]
     pub instance_path: String,
+    /// Human-readable description of the problem.
     #[builder(into)]
     pub message: String,
 }
 
+// Adapts the `jsonschema` crate's error type into Chisel's diagnostic type.
 impl From<jsonschema::ValidationError<'_>> for ValidationDiagnostic {
     fn from(value: jsonschema::ValidationError) -> Self {
         Self::builder()
@@ -29,10 +44,26 @@ impl From<jsonschema::ValidationError<'_>> for ValidationDiagnostic {
     }
 }
 
+impl Display for ValidationDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // An empty instance path denotes the document root.
+        let path = match self.instance_path.as_str() {
+            "" => "(root)",
+            path => path,
+        };
+
+        write!(f, "{path}: {}", self.message)
+    }
+}
+
+/// The result of a validation attempt.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ValidationOutcome {
+    /// The data satisfied the schema.
     Valid,
+    /// The data failed validation; the diagnostics describe why.
     InvalidData {
+        /// The individual validation problems encountered.
         diagnostics: Vec<ValidationDiagnostic>,
     },
 }
@@ -57,9 +88,11 @@ impl ToJson for ValidationOutcome {
     }
 }
 
+/// Errors produced while validating.
 #[derive(Debug, Error)]
 pub enum ValidationError {
-    #[error("Invalid schema: {:?}", diagnostics)]
+    /// The schema could not be compiled into a validator.
+    #[error("Invalid schema: {diagnostics:?}")]
     InvalidSchema {
         diagnostics: Vec<ValidationDiagnostic>,
     },
@@ -83,6 +116,39 @@ impl ToJson for ValidationError {
     }
 }
 
+/// Validates `data` against `schema` and reports the outcome.
+///
+/// # Parameters
+///
+/// - `data: &Value` - The JSON data to validate.
+/// - `schema: &Value` - The JSON Schema to validate `data` against.
+///
+/// # Errors
+///
+/// Returns [`ValidationError::InvalidSchema`] if `schema` is not a valid JSON
+/// Schema and therefore cannot be used to build a validator.
+///
+/// # Examples
+///
+/// ```
+/// use chisel::validate;
+/// use serde_json::json;
+///
+/// let outcome = validate(
+///     &json!({"min": 1, "max": 6}),
+///     &json!({
+///         "type": "object",
+///         "required": ["min", "max"],
+///         "properties": {
+///             "min": {"type": "integer"},
+///             "max": {"type": "integer"},
+///         },
+///     }),
+/// )
+/// .unwrap();
+///
+/// assert_eq!(outcome, chisel::ValidationOutcome::Valid);
+/// ```
 pub fn validate(data: &Value, schema: &Value) -> Result<ValidationOutcome, ValidationError> {
     let validator =
         jsonschema::validator_for(schema).map_err(|e| ValidationError::InvalidSchema {
@@ -182,10 +248,10 @@ mod test {
         res = validate(&json!({ "min": 1, "max": "1" }), &schema());
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
+        // Objects with extra keys not allowed
         res = validate(&json!({ "min": 1, "max": 1, "extra": true }), &schema());
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        // Objects with extra keys not allowed
         assert_matches!(
             validate(
                 &json!({ "score": "hello" }),
@@ -197,6 +263,49 @@ mod test {
                 })
             ),
             Ok(ValidationOutcome::InvalidData { .. })
+        );
+
+        let outcome = ValidationOutcome::InvalidData {
+            diagnostics: vec![
+                ValidationDiagnostic::builder()
+                    .instance_path("/level")
+                    .message("Invalid level")
+                    .build(),
+            ],
+        };
+        println!("{outcome:?}");
+        assert_eq!(
+            outcome.to_value(),
+            json!({
+                "status": "invalid_data",
+                "diagnostics": [{
+                    "instance_path": "/level",
+                    "message": "Invalid level"
+                }]
+            })
+        );
+    }
+
+    #[test]
+    fn outcome_json() {
+        let valid = ValidationOutcome::Valid;
+        assert_eq!(
+            valid.to_value(),
+            json!({"status": "valid", "diagnostics": []})
+        );
+        let invalid_data = ValidationOutcome::InvalidData {
+            diagnostics: vec![],
+        };
+        assert_eq!(
+            invalid_data.to_value(),
+            json!({"status": "invalid_data", "diagnostics": []})
+        );
+        let invalid_schema = ValidationError::InvalidSchema {
+            diagnostics: vec![],
+        };
+        assert_eq!(
+            invalid_schema.to_value(),
+            json!({"status": "invalid_schema", "diagnostics": []})
         );
     }
 

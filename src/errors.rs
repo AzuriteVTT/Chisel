@@ -1,0 +1,101 @@
+//! Exit codes and JSON-loading errors for the `chisel` CLI.
+
+use chisel::ToJson;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use thiserror::Error;
+
+/// Process exit codes used by the Chisel CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ChiselExitCode {
+    /// The operation completed successfully.
+    Success = 0,
+    /// The data failed validation against its schema.
+    InvalidData = 1,
+    /// Reserved for invalid command-line arguments.
+    InvalidArguments = 2,
+    /// The supplied JSON Schema could not be compiled.
+    InvalidSchema = 3,
+    /// A required I/O operation could not be completed.
+    IoError = 4,
+    /// The supplied file could not be parsed as JSON.
+    JsonParseError = 5,
+}
+
+impl From<ChiselExitCode> for ExitCode {
+    fn from(value: ChiselExitCode) -> Self {
+        Self::from(value as u8)
+    }
+}
+
+/// Errors that can occur while loading a JSON file from disk.
+#[derive(Debug, Error)]
+pub enum JsonLoadError {
+    /// The file could not be read.
+    #[error("Unable to read {path}: {source}")]
+    IoError {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The file was read successfully but its contents were not valid JSON.
+    #[error("Unable to parse {path} as JSON: {source}")]
+    ParseError {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+// Renders load errors as JSON for the `--format json` output.
+impl ToJson for JsonLoadError {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::IoError { path, source } => json!({
+                "status": "io_error",
+                "path": path.to_string_lossy(),
+                "message": source.to_string(),
+            }),
+            Self::ParseError { path, source } => json!({
+                "status": "json_parse_error",
+                "path": path.to_string_lossy(),
+                "message": source.to_string(),
+            }),
+        }
+    }
+}
+
+impl JsonLoadError {
+    /// Builds an `IoError` variant for the given path and I/O error.
+    ///
+    /// # Parameters
+    ///
+    /// - `path`: [`impl AsRef<Path>`](Path) - The path that could not be opened.
+    /// - `source`: [`std::io::Error`] - The underlying I/O error.
+    pub fn new_io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
+        Self::IoError {
+            path: path.as_ref().to_path_buf(),
+            source,
+        }
+    }
+
+    /// Builds a [`ParseError`](Self::ParseError) variant for the given path and JSON error.
+    ///
+    /// # Parameters
+    ///
+    /// - `path`: [`impl AsRef<Path>`](Path) - The path that could not be parsed.
+    /// - `source`: [`serde_json::Error`] - The underlying parse error.
+    pub fn new_parse(path: impl AsRef<Path>, source: serde_json::Error) -> Self {
+        Self::ParseError {
+            path: path.as_ref().to_path_buf(),
+            source,
+        }
+    }
+
+    pub fn exit_code(&self) -> ChiselExitCode {
+        match self {
+            Self::IoError { .. } => ChiselExitCode::IoError,
+            Self::ParseError { .. } => ChiselExitCode::JsonParseError,
+        }
+    }
+}
