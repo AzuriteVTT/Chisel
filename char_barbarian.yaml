@@ -1,0 +1,17 @@
+schema: "../azurite-vtt/globals/resources/facets/_schemas/meta/character.json"
+player_name: "AAILMeNTT"
+character_name: "Barbarian"
+ability_scores:
+  ability:strength: 15
+  ability:dexterity: 10
+  ability:constitution: 14
+  ability:intelligence: 8
+  ability:wisdom: 12
+  ability:charisma: 13
+background: "background:soldier"
+classes:
+  - class: "class:barbarian"
+    level: 4
+    subclass: "subclass:path_of_the_berserker"
+experience_points: "Milestone"
+heroic_inspiration: true
