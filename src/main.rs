@@ -2,13 +2,15 @@
 
 mod errors;
 
-use crate::errors::{ChiselExitCode, JsonLoadError};
-use chisel::{HasDiagnostics, ToJson, ValidationError, ValidationOutcome};
-use clap::{Parser, Subcommand, ValueEnum};
-use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use chisel::{HasDiagnostics, ToJson, ValidationError, ValidationOutcome};
+use clap::{Parser, Subcommand, ValueEnum};
+use serde_json::Value;
+
+use crate::errors::{ChiselExitCode, JsonLoadError};
 
 /// Parsed command-line arguments.
 #[derive(Debug, Parser)]
@@ -52,8 +54,6 @@ pub enum OutputFormat {
 /// - `path`: [`impl AsRef<Path>`] - The path to the JSON file to load.
 fn load_json(path: impl AsRef<Path>) -> Result<Value, JsonLoadError> {
     let path = path.as_ref();
-    // let file = File::open(path).map_err(|source| JsonLoadError::new_io(path, source))?;
-    // let json = serde_json::from_reader(file).map_err(|source| JsonLoadError::new_parse(path, source))?;
     let bytes = fs::read(path).map_err(|e| JsonLoadError::new_io(path, e))?;
     let json = serde_json::from_slice(&bytes).map_err(|e| JsonLoadError::new_parse(path, e))?;
     Ok(json)
@@ -72,7 +72,7 @@ fn load_json(path: impl AsRef<Path>) -> Result<Value, JsonLoadError> {
 /// - `code`: [`ChiselExitCode`] - The process exit code to return.
 ///
 /// # Returns
-/// 
+///
 /// The supplied [`ChiselExitCode`].
 fn print_report(
     report: &(impl HasDiagnostics + ToJson),
@@ -90,7 +90,7 @@ fn print_report(
                 for diagnostic in report.diagnostics() {
                     eprintln!("  {diagnostic}");
                 }
-            }
+            },
         },
     }
 
@@ -135,7 +135,7 @@ fn run_validate(
         ),
         Ok(report @ ValidationOutcome::InvalidData { .. }) => {
             print_report(&report, format, "Invalid data", ChiselExitCode::InvalidData)
-        }
+        },
         Err(report @ ValidationError::InvalidSchema { .. }) => print_report(
             &report,
             format,

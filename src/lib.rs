@@ -5,10 +5,11 @@
 //! machine-readable diagnostics that other applications (such as a VTT) can
 //! consume directly.
 
+use std::fmt::Display;
+
 use bon::Builder;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::fmt::Display;
 use thiserror::Error;
 
 /// Provides access to the validation diagnostics an item may carry.
@@ -83,7 +84,7 @@ impl ToJson for ValidationOutcome {
             Self::Valid => json!({"status": "valid", "diagnostics": []}),
             Self::InvalidData { diagnostics } => {
                 json!({"status": "invalid_data", "diagnostics": diagnostics})
-            }
+            },
         }
     }
 }
@@ -111,7 +112,7 @@ impl ToJson for ValidationError {
         match self {
             Self::InvalidSchema { diagnostics } => {
                 json!({"status": "invalid_schema", "diagnostics": diagnostics})
-            }
+            },
         }
     }
 }
@@ -172,7 +173,11 @@ pub fn validate(data: &Value, schema: &Value) -> Result<ValidationOutcome, Valid
 
 #[cfg(test)]
 mod test {
-    use {super::*, serde_json::json, std::assert_matches};
+    use std::assert_matches;
+
+    use serde_json::json;
+
+    use super::*;
 
     fn schema() -> Value {
         json!({

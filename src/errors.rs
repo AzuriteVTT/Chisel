@@ -1,9 +1,10 @@
 //! Exit codes and JSON-loading errors for the `chisel` CLI.
 
-use chisel::ToJson;
-use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use chisel::ToJson;
+use serde_json::{Value, json};
 use thiserror::Error;
 
 /// Process exit codes used by the Chisel CLI.
@@ -25,9 +26,7 @@ pub enum ChiselExitCode {
 }
 
 impl From<ChiselExitCode> for ExitCode {
-    fn from(value: ChiselExitCode) -> Self {
-        Self::from(value as u8)
-    }
+    fn from(value: ChiselExitCode) -> Self { Self::from(value as u8) }
 }
 
 /// Errors that can occur while loading a JSON file from disk.
