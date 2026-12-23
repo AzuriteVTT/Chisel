@@ -1,6 +1,5 @@
 # Chisel Architecture Spec
 
-- [Project Identity](#project-identity)
 - [Design Principles](#design-principles)
 - [Core Vocabulary](#core-vocabulary)
 - [Architectural Model](#architectural-model)
@@ -12,12 +11,6 @@
 - [Division of Responsibilities](#division-of-responsibilities)
 - [MVP Scope](#mvp-scope)
 - [Open Design Decisions](#open-design-decisions)
-
-## Project Identity
-
-Chisel is intended to be an independent, game system-agnostic tool for validating structured data and evaluating expressions against contextual data. It exposes its functionalities through a CLI, and is intended to be consumable by external applications.
-
-Chisel is built with the VTT [Azurite](https://github.com/Godzilla1005/azurite-vtt) in mind.
 
 ## Design Principles
 
