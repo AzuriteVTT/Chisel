@@ -1,7 +1,7 @@
 # Contributing to Chisel
 
 - [Development](#development)
-  - [Formatting Convention](#formatting-convention)
+    - [Formatting Convention](#formatting-convention)
 
 ## Development
 
