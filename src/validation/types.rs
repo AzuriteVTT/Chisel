@@ -24,11 +24,6 @@ pub struct ValidationRequest {
 impl ValidationRequest {
     /// Validates `data` against `schema` and reports the outcome.
     ///
-    /// # Parameters
-    ///
-    /// - `data: &Value` - The JSON data to validate.
-    /// - `schema: &Value` - The JSON Schema to validate `data` against.
-    ///
     /// # Errors
     ///
     /// Returns [`ValidationError::InvalidSchema`] if `schema` is not a valid JSON

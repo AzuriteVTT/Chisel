@@ -44,6 +44,7 @@ The CLI exits with one of the following codes:
 | 3    | Schema could not be compiled   |
 | 4    | I/O error reading a file       |
 | 5    | JSON input could not be parsed |
+| 6    | Base URI couldn't be formed    |
 
 ## Contributing
 

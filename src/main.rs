@@ -171,8 +171,8 @@ fn resolve_context(schema: &InputSource) -> Result<ValidationContext, JsonLoadEr
 ///
 /// # Parameters
 ///
-/// - `schema`: [`impl AsRef<Path>`] - The path to the JSON Schema file.
-/// - `data`: [`impl AsRef<Path>`] - The path to the JSON data file to validate.
+/// - `schema`: [`InputSource`] - The path to the JSON Schema file.
+/// - `data`: [`InputSource`] - The path to the JSON data file to validate.
 /// - `format`: [`OutputFormat`] - How the report should be rendered.
 fn run_validate(schema: InputSource, data: InputSource, format: OutputFormat) -> ChiselExitCode {
     let validation_request = ValidationRequest::builder()
