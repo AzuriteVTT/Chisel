@@ -6,9 +6,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use chisel::{HasDiagnostics, ToJson, ValidationError, ValidationOutcome};
+use chisel::{
+    HasDiagnostics, ToJson, ValidationContext, ValidationError, ValidationOutcome,
+    ValidationRequest,
+};
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use serde_json::Value;
+use url::Url;
 
 use crate::errors::{ChiselExitCode, JsonLoadError};
 
@@ -143,6 +147,26 @@ fn select_source(file: Option<PathBuf>, json: Option<String>) -> Option<InputSou
     }
 }
 
+fn resolve_context(schema: &InputSource) -> Result<ValidationContext, JsonLoadError> {
+    let context = match schema {
+        InputSource::Json(_) => ValidationContext::default(),
+        InputSource::File(path) => {
+            let absolute = std::path::absolute(path).map_err(|e| JsonLoadError::BaseUriError {
+                path: path.clone(),
+                message: e.to_string(),
+            })?;
+            let uri = Url::from_file_path(&absolute).map_err(|_| JsonLoadError::BaseUriError {
+                path: path.clone(),
+                message: "Could not convert path to file URI".into(),
+            })?;
+            ValidationContext {
+                base_uri: Some(uri.to_string()),
+            }
+        },
+    };
+    Ok(context)
+}
+
 /// Loads the schema and data, validates, and prints the resulting report.
 ///
 /// # Parameters
@@ -151,16 +175,22 @@ fn select_source(file: Option<PathBuf>, json: Option<String>) -> Option<InputSou
 /// - `data`: [`impl AsRef<Path>`] - The path to the JSON data file to validate.
 /// - `format`: [`OutputFormat`] - How the report should be rendered.
 fn run_validate(schema: InputSource, data: InputSource, format: OutputFormat) -> ChiselExitCode {
-    // let (schema, data) = (schema.as_ref(), data.as_ref());
-    let s = match load_json(&schema) {
-        Ok(s) => s,
-        Err(e) => return print_load_error(&e, format),
-    };
-    let d = match load_json(&data) {
-        Ok(s) => s,
-        Err(e) => return print_load_error(&e, format),
-    };
-    match chisel::validate(&d, &s) {
+    let validation_request = ValidationRequest::builder()
+        .schema(match load_json(&schema) {
+            Ok(s) => s,
+            Err(e) => return print_load_error(&e, format),
+        })
+        .data(match load_json(&data) {
+            Ok(s) => s,
+            Err(e) => return print_load_error(&e, format),
+        })
+        .context(match resolve_context(&schema) {
+            Ok(ctx) => ctx,
+            Err(e) => return print_load_error(&e, format),
+        })
+        .build();
+
+    match validation_request.validate() {
         Ok(report @ ValidationOutcome::Valid) => print_report(
             &report,
             format,

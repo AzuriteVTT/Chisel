@@ -8,70 +8,14 @@
 mod traits;
 mod validation;
 
-use serde_json::Value;
-pub use validation::types::{ValidationDiagnostic, ValidationError, ValidationOutcome};
-
-pub use crate::traits::{HasDiagnostics, ToJson};
-
-/// Validates `data` against `schema` and reports the outcome.
-///
-/// # Parameters
-///
-/// - `data: &Value` - The JSON data to validate.
-/// - `schema: &Value` - The JSON Schema to validate `data` against.
-///
-/// # Errors
-///
-/// Returns [`ValidationError::InvalidSchema`] if `schema` is not a valid JSON
-/// Schema and therefore cannot be used to build a validator.
-///
-/// # Examples
-///
-/// ```
-/// use chisel::validate;
-/// use serde_json::json;
-///
-/// let outcome = validate(
-///     &json!({"min": 1, "max": 6}),
-///     &json!({
-///         "type": "object",
-///         "required": ["min", "max"],
-///         "properties": {
-///             "min": {"type": "integer"},
-///             "max": {"type": "integer"},
-///         },
-///     }),
-/// )
-/// .unwrap();
-///
-/// assert_eq!(outcome, chisel::ValidationOutcome::Valid);
-/// ```
-pub fn validate(data: &Value, schema: &Value) -> Result<ValidationOutcome, ValidationError> {
-    let validator =
-        jsonschema::validator_for(schema).map_err(|e| ValidationError::InvalidSchema {
-            diagnostics: vec![
-                ValidationDiagnostic::builder()
-                    .message(e.to_string())
-                    .build(),
-            ],
-        })?;
-
-    let diagnostics = validator
-        .iter_errors(data)
-        .map(ValidationDiagnostic::from)
-        .collect::<Vec<_>>();
-
-    Ok(match diagnostics.is_empty() {
-        true => ValidationOutcome::Valid,
-        false => ValidationOutcome::InvalidData { diagnostics },
-    })
-}
+pub use traits::*;
+pub use validation::types::*;
 
 #[cfg(test)]
 mod test {
     use std::assert_matches;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -95,17 +39,39 @@ mod test {
     #[test]
     // TODO: replace with proptest tests (maybe?)
     fn valid_data() {
-        assert_matches!(validate(&json!(1), &schema()), Ok(ValidationOutcome::Valid));
-        assert_matches!(validate(&json!(0), &schema()), Ok(ValidationOutcome::Valid));
         assert_matches!(
-            validate(&json!(-1), &schema()),
+            ValidationRequest::builder()
+                .schema(schema())
+                .data(json!(1))
+                .build()
+                .validate(),
+            Ok(ValidationOutcome::Valid)
+        );
+        assert_matches!(
+            ValidationRequest::builder()
+                .schema(schema())
+                .data(json!(0))
+                .build()
+                .validate(),
+            Ok(ValidationOutcome::Valid)
+        );
+        assert_matches!(
+            ValidationRequest::builder()
+                .schema(schema())
+                .data(json!(-1))
+                .build()
+                .validate(),
             Ok(ValidationOutcome::Valid)
         );
 
         for max in -2..=2 {
             for min in -2..=2 {
                 assert_matches!(
-                    validate(&json!({"min": min, "max": max}), &schema()),
+                    ValidationRequest::builder()
+                        .schema(schema())
+                        .data(json!({"min": min, "max": max}))
+                        .build()
+                        .validate(),
                     Ok(ValidationOutcome::Valid)
                 )
             }
@@ -118,51 +84,92 @@ mod test {
         let mut res: Result<ValidationOutcome, ValidationError>;
 
         // Non-integer numbers not allowed
-        res = validate(&json!(0.5), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!(0.5))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = validate(&json!(-0.5), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!(-0.5))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Arrays not allowed
-        res = validate(&json!([]), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!([]))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // String not allowed
-        res = validate(&json!(""), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!(""))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Objects missing a "min" and "max" key not allowed
-        res = validate(&json!({}), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!({}))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Incorrect value types
-        res = validate(&json!({ "min": 1 }), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!({ "min": 1 }))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = validate(&json!({ "max": 1 }), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!({ "max": 1 }))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = validate(&json!({ "min": "1", "max": 1 }), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!({ "min": "1", "max": 1 }))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = validate(&json!({ "min": 1, "max": "1" }), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!({ "min": 1, "max": "1" }))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Objects with extra keys not allowed
-        res = validate(&json!({ "min": 1, "max": 1, "extra": true }), &schema());
+        res = ValidationRequest::builder()
+            .schema(schema())
+            .data(json!({ "min": 1, "max": 1, "extra": true }))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         assert_matches!(
-            validate(
-                &json!({ "score": "hello" }),
-                &json!({
+            ValidationRequest::builder()
+                .schema(json!({
                     "type": "object",
                     "properties": {
                         "score": { "type": "integer" }
                     }
-                })
-            ),
+                }))
+                .data(json!({ "score": "hello" }))
+                .build()
+                .validate(),
             Ok(ValidationOutcome::InvalidData { .. })
         );
 
@@ -214,10 +221,18 @@ mod test {
     fn invalid_schema() {
         let mut res: Result<ValidationOutcome, ValidationError>;
 
-        res = validate(&json!(1), &json!({ "type": 1 }));
+        res = ValidationRequest::builder()
+            .schema(json!({ "type": 1 }))
+            .data(json!(1))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Err(ValidationError::InvalidSchema { .. }));
-        res = validate(&json!(1), &json!({ "properties": true }));
+        res = ValidationRequest::builder()
+            .schema(json!({ "properties": true }))
+            .data(json!(1))
+            .build()
+            .validate();
         println!("{res:?}");
         assert_matches!(res, Err(ValidationError::InvalidSchema { .. }));
     }

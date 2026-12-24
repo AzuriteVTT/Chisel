@@ -23,6 +23,8 @@ pub enum ChiselExitCode {
     IoError = 4,
     /// The supplied file could not be parsed as JSON.
     JsonParseError = 5,
+    /// The supplied context could not form a valid base URI.
+    InvalidBaseUri = 6,
 }
 
 impl From<ChiselExitCode> for ExitCode {
@@ -46,6 +48,8 @@ pub enum JsonLoadError {
     },
     #[error("Unable to parse supplied text as JSON: {source}")]
     InlineParseError { source: serde_json::Error },
+    #[error("Unable to establish a URI for {path}: {message}")]
+    BaseUriError { path: PathBuf, message: String },
 }
 
 // Renders load errors as JSON for the `--format json` output.
@@ -65,6 +69,11 @@ impl ToJson for JsonLoadError {
             Self::InlineParseError { source } => json!({
                 "status": "inline_json_parse_error",
                 "message": source.to_string()
+            }),
+            Self::BaseUriError { path, message } => json!({
+                "status": "invalid_base_uri",
+                "path": path.to_string_lossy(),
+                "message": message,
             }),
         }
     }
@@ -113,6 +122,7 @@ impl JsonLoadError {
             Self::FileParseError { .. } | Self::InlineParseError { .. } => {
                 ChiselExitCode::JsonParseError
             },
+            Self::BaseUriError { .. } => ChiselExitCode::InvalidBaseUri,
         }
     }
 }

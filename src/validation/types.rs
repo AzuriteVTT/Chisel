@@ -1,11 +1,84 @@
 use std::fmt::Display;
 
 use bon::Builder;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::traits::{HasDiagnostics, ToJson};
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ValidationContext {
+    pub base_uri: Option<String>,
+}
+
+#[derive(Builder, Debug, Deserialize)]
+pub struct ValidationRequest {
+    pub schema: Value,
+    pub data: Value,
+    #[builder(default)]
+    #[serde(default)]
+    pub context: ValidationContext,
+}
+
+impl ValidationRequest {
+    /// Validates `data` against `schema` and reports the outcome.
+    ///
+    /// # Parameters
+    ///
+    /// - `data: &Value` - The JSON data to validate.
+    /// - `schema: &Value` - The JSON Schema to validate `data` against.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError::InvalidSchema`] if `schema` is not a valid JSON
+    /// Schema and therefore cannot be used to build a validator.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chisel::{ValidationOutcome, ValidationRequest};
+    /// use serde_json::json;
+    ///
+    /// let outcome = ValidationRequest::builder()
+    ///     .schema(json!({"type": "integer"}))
+    ///     .data(json!(42))
+    ///     .build()
+    ///     .validate()
+    ///     .unwrap();
+    ///
+    /// assert_eq!(outcome, ValidationOutcome::Valid);
+    /// ```
+    pub fn validate(&self) -> Result<ValidationOutcome, ValidationError> {
+        let options = jsonschema::options();
+
+        let options = match self.context.base_uri.as_deref() {
+            Some(uri) => options.with_base_uri(uri),
+            None => options,
+        };
+
+        let validator =
+            options
+                .build(&self.schema)
+                .map_err(|e| ValidationError::InvalidSchema {
+                    diagnostics: vec![
+                        ValidationDiagnostic::builder()
+                            .message(e.to_string())
+                            .build(),
+                    ],
+                })?;
+
+        let diagnostics = validator
+            .iter_errors(&self.data)
+            .map(ValidationDiagnostic::from)
+            .collect::<Vec<_>>();
+
+        Ok(match diagnostics.is_empty() {
+            true => ValidationOutcome::Valid,
+            false => ValidationOutcome::InvalidData { diagnostics },
+        })
+    }
+}
 
 /// A single validation problem, located within the validated data.
 #[derive(Builder, Debug, Eq, PartialEq, Serialize)]
