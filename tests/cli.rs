@@ -168,7 +168,7 @@ fn malformed_schema_json() {
         .stderr("");
     let response: Value = json_response(&result);
 
-    assert_eq!(response["status"], "json_parse_error");
+    assert_eq!(response["status"], "file_json_parse_error");
     assert_eq!(response["path"], json!(schema.to_string_lossy()));
 }
 
@@ -186,7 +186,7 @@ fn malformed_data_json() {
         .stderr("");
     let response: Value = json_response(&result);
 
-    assert_eq!(response["status"], "json_parse_error");
+    assert_eq!(response["status"], "file_json_parse_error");
     assert_eq!(response["path"], json!(data.to_string_lossy()));
 }
 
