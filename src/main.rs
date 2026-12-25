@@ -60,6 +60,9 @@ pub enum Commands {
         /// JSON data supplied directly.
         #[arg(long)]
         data_json: Option<String>,
+        /// Base URI to resolve reference paths against.
+        #[arg(long)]
+        base_uri: Option<String>,
     },
 }
 
@@ -147,21 +150,30 @@ fn select_source(file: Option<PathBuf>, json: Option<String>) -> Option<InputSou
     }
 }
 
-fn resolve_context(schema: &InputSource) -> Result<ValidationContext, JsonLoadError> {
+fn resolve_context(
+    schema: &InputSource,
+    base_uri: Option<&str>,
+) -> Result<ValidationContext, JsonLoadError> {
+    if let Some(uri) = base_uri {
+        let url = Url::parse(uri)
+            .map_err(|source| JsonLoadError::invalid_uri(uri.to_string(), source))?;
+        return Ok(ValidationContext::builder()
+            .base_uri(url.to_string())
+            .build());
+    }
+
     let context = match schema {
         InputSource::Json(_) => ValidationContext::default(),
         InputSource::File(path) => {
-            let absolute = std::path::absolute(path).map_err(|e| JsonLoadError::BaseUriError {
-                path: path.clone(),
-                message: e.to_string(),
+            let absolute = std::path::absolute(path)
+                .map_err(|e| JsonLoadError::base_uri(path, e.to_string()))?;
+            let uri = Url::from_file_path(&absolute).map_err(|_| {
+                JsonLoadError::base_uri(path, "Could not convert path to file URI".into())
             })?;
-            let uri = Url::from_file_path(&absolute).map_err(|_| JsonLoadError::BaseUriError {
-                path: path.clone(),
-                message: "Could not convert path to file URI".into(),
-            })?;
-            ValidationContext {
-                base_uri: Some(uri.to_string()),
-            }
+
+            ValidationContext::builder()
+                .base_uri(uri.to_string())
+                .build()
         },
     };
     Ok(context)
@@ -171,10 +183,16 @@ fn resolve_context(schema: &InputSource) -> Result<ValidationContext, JsonLoadEr
 ///
 /// # Parameters
 ///
-/// - `schema`: [`InputSource`] - The path to the JSON Schema file.
-/// - `data`: [`InputSource`] - The path to the JSON data file to validate.
+/// - `schema`: [`InputSource`] - The source of the JSON Schema.
+/// - `data`: [`InputSource`] - The source of the JSON data.
+/// - `base_uri`: `Option<String>` - An explicit base URI overriding automatic base URI derivation.
 /// - `format`: [`OutputFormat`] - How the report should be rendered.
-fn run_validate(schema: InputSource, data: InputSource, format: OutputFormat) -> ChiselExitCode {
+fn run_validate(
+    schema: InputSource,
+    data: InputSource,
+    base_uri: Option<String>,
+    format: OutputFormat,
+) -> ChiselExitCode {
     let validation_request = ValidationRequest::builder()
         .schema(match load_json(&schema) {
             Ok(s) => s,
@@ -184,7 +202,7 @@ fn run_validate(schema: InputSource, data: InputSource, format: OutputFormat) ->
             Ok(s) => s,
             Err(e) => return print_load_error(&e, format),
         })
-        .context(match resolve_context(&schema) {
+        .context(match resolve_context(&schema, base_uri.as_deref()) {
             Ok(ctx) => ctx,
             Err(e) => return print_load_error(&e, format),
         })
@@ -220,12 +238,15 @@ fn main() -> ExitCode {
             schema_json,
             data_file,
             data_json,
+            base_uri,
         } => {
             let schema = select_source(schema_file, schema_json);
             let data = select_source(data_file, data_json);
 
             match (schema, data) {
-                (Some(schema), Some(data)) => run_validate(schema, data, args.format).into(),
+                (Some(schema), Some(data)) => {
+                    run_validate(schema, data, base_uri, args.format).into()
+                },
                 _ => ChiselExitCode::InvalidArguments.into(),
             }
         },

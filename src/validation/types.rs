@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::traits::{HasDiagnostics, ToJson};
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Builder, Debug, Default, Deserialize)]
 pub struct ValidationContext {
     pub base_uri: Option<String>,
 }
