@@ -16,7 +16,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Check out Chisel
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
 
             - name: Install stable Rust
               uses: dtolnay/rust-toolchain@stable
@@ -34,7 +34,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Check out Chisel
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
 
             - name: Install nightly Rust with rustfmt
               uses: dtolnay/rust-toolchain@nightly
@@ -49,7 +49,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Check out Chisel
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
 
             - name: Install stable Rust with Clippy
               uses: dtolnay/rust-toolchain@stable
@@ -67,7 +67,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Check out Chisel
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
 
             # i don't think i need to install stable rust here it's just checking Cargo.toml /shrug
 
@@ -93,7 +93,7 @@ jobs:
                 ]
         steps:
             - name: Check out Chisel
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
 
             - name: Install stable Rust
               uses: dtolnay/rust-toolchain@stable
