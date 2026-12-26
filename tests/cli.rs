@@ -131,7 +131,7 @@ fn missing_schema_json() {
         .stderr("");
     let response: Value = json_response(&result);
 
-    assert_eq!(response["status"], "io_error");
+    assert_eq!(response["status"], "json_io_error");
     assert_eq!(response["path"], json!(schema.to_string_lossy()));
 }
 
@@ -150,7 +150,7 @@ fn missing_data_json() {
         .stderr("");
     let response: Value = json_response(&result);
 
-    assert_eq!(response["status"], "io_error");
+    assert_eq!(response["status"], "json_io_error");
     assert_eq!(response["path"], json!(data.to_string_lossy()));
 }
 
@@ -168,7 +168,7 @@ fn malformed_schema_json() {
         .stderr("");
     let response: Value = json_response(&result);
 
-    assert_eq!(response["status"], "file_json_parse_error");
+    assert_eq!(response["status"], "json_parse_error");
     assert_eq!(response["path"], json!(schema.to_string_lossy()));
 }
 
@@ -186,7 +186,7 @@ fn malformed_data_json() {
         .stderr("");
     let response: Value = json_response(&result);
 
-    assert_eq!(response["status"], "file_json_parse_error");
+    assert_eq!(response["status"], "json_parse_error");
     assert_eq!(response["path"], json!(data.to_string_lossy()));
 }
 
@@ -209,6 +209,25 @@ fn missing_required_argument() {
 
     let stderr = String::from_utf8_lossy(&result.get_output().stderr);
     assert!(stderr.contains("--data-file"), "{stderr}");
+}
+
+#[test]
+fn missing_schema_argument() {
+    let (_dir, _schema, data) = schema_dir_paths();
+    fs::write(&data, "42").unwrap();
+
+    let result = cargo_bin_cmd!("chisel")
+        .arg("validate")
+        .arg("--format")
+        .arg("json")
+        .arg("--data-file")
+        .arg(data)
+        .assert()
+        .code(2)
+        .stdout("");
+
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(stderr.contains("--schema-file"), "{stderr}");
 }
 
 #[test]

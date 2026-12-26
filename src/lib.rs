@@ -5,9 +5,12 @@
 //! machine-readable diagnostics that other applications (such as a VTT) can
 //! consume directly.
 
+mod json;
 mod traits;
 mod validation;
 
+pub use json::errors::*;
+pub use json::types::*;
 pub use traits::*;
 pub use validation::types::*;
 
