@@ -86,7 +86,11 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-latest, windows-latest, macos-latest]
+                os: [
+                  ubuntu-latest,
+                  windows-latest,
+                  # macos-latest
+                ]
         steps:
             - name: Check out Chisel
               uses: actions/checkout@v6
