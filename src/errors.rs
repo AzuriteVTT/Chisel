@@ -131,19 +131,13 @@ impl JsonLoadError {
         }
     }
 
-    pub fn invalid_uri(uri: String, source: ParseError) -> Self {
-        Self::InvalidUri { uri, source }
-    }
+    pub fn invalid_uri(uri: String, source: ParseError) -> Self { Self::InvalidUri { uri, source } }
 
     pub fn exit_code(&self) -> ChiselExitCode {
         match self {
             Self::Io { .. } => ChiselExitCode::IoError,
-            Self::FileParse { .. } | Self::InlineParse { .. } => {
-                ChiselExitCode::JsonParseError
-            },
-            Self::BaseUri { .. } | Self::InvalidUri { .. } => {
-                ChiselExitCode::InvalidBaseUri
-            },
+            Self::FileParse { .. } | Self::InlineParse { .. } => ChiselExitCode::JsonParseError,
+            Self::BaseUri { .. } | Self::InvalidUri { .. } => ChiselExitCode::InvalidBaseUri,
         }
     }
 }
