@@ -1,27 +1,60 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main]
+    workflow_dispatch:
 
 permissions:
-  contents: read
+    contents: read
 
 jobs:
-  formatting:
-    name: Formatting
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out Chisel
-        uses: actions/checkout@v6
+    formatting:
+        name: Formatting
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out Chisel
+              uses: actions/checkout@v6
 
-      - name: Install nightly Rust with rustfmt
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustfmt
+            - name: Install nightly Rust with rustfmt
+              uses: dtolnay/rust-toolchain@nightly
+              with:
+                  components: rustfmt
 
-      - name: Check formatting
-        run: cargo +nightly fmt --all --check
+            - name: Check formatting
+              run: cargo +nightly fmt --all --check
+
+    lint:
+        name: Lint
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out Chisel
+              uses: actions/checkout@v6
+
+            - name: Install stable Rust with Clippy
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: clippy
+
+            - name: Run Clippy
+              run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+    # test job is on multiple os' JIC; formatting + linting are text based so i don't think they require platform dependency?
+    test:
+        name: Run tests (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, windows-latest, macos-latest]
+        steps:
+            - name: Check out Chisel
+              uses: actions/checkout@v6
+
+            - name: Install stable Rust
+              uses: dtolnay/rust-toolchain@stable
+
+            - name: Run tests
+              run: cargo test --locked
