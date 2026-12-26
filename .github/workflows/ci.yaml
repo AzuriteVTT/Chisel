@@ -63,4 +63,6 @@ jobs:
               uses: Swatinem/rust-cache@v2
 
             - name: Run tests
+              env:
+                CARGO_LOG: info
               run: cargo test --locked
