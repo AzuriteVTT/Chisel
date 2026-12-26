@@ -36,42 +36,27 @@ mod test {
         })
     }
 
+    fn new_val_req(data: Value) -> ValidationRequest {
+        ValidationRequest::builder()
+            .schema(schema())
+            .data(data)
+            .build()
+    }
+
     #[test]
     // TODO: replace with proptest tests (maybe?)
     fn valid_data() {
-        assert_matches!(
-            ValidationRequest::builder()
-                .schema(schema())
-                .data(json!(1))
-                .build()
-                .validate(),
-            Ok(ValidationOutcome::Valid)
-        );
-        assert_matches!(
-            ValidationRequest::builder()
-                .schema(schema())
-                .data(json!(0))
-                .build()
-                .validate(),
-            Ok(ValidationOutcome::Valid)
-        );
-        assert_matches!(
-            ValidationRequest::builder()
-                .schema(schema())
-                .data(json!(-1))
-                .build()
-                .validate(),
-            Ok(ValidationOutcome::Valid)
-        );
+        for i in -1i8..=1 {
+            assert_matches!(
+                new_val_req(json!(i)).validate(),
+                Ok(ValidationOutcome::Valid)
+            );
+        }
 
-        for max in -2..=2 {
-            for min in -2..=2 {
+        for max in -2i8..=2 {
+            for min in -2i8..=2 {
                 assert_matches!(
-                    ValidationRequest::builder()
-                        .schema(schema())
-                        .data(json!({"min": min, "max": max}))
-                        .build()
-                        .validate(),
+                    new_val_req(json!({"min": min, "max": max})).validate(),
                     Ok(ValidationOutcome::Valid)
                 )
             }
@@ -84,80 +69,30 @@ mod test {
         let mut res: Result<ValidationOutcome, ValidationError>;
 
         // Non-integer numbers not allowed
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!(0.5))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!(0.5)).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!(-0.5))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!(-0.5)).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Arrays not allowed
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!([]))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!([])).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // String not allowed
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!(""))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!("")).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Objects missing a "min" and "max" key not allowed
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!({}))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!({})).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Incorrect value types
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!({ "min": 1 }))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!({ "min": 1 })).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!({ "max": 1 }))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!({ "max": 1 })).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!({ "min": "1", "max": 1 }))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!({ "min": "1", "max": 1 })).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!({ "min": 1, "max": "1" }))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!({ "min": 1, "max": "1" })).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         // Objects with extra keys not allowed
-        res = ValidationRequest::builder()
-            .schema(schema())
-            .data(json!({ "min": 1, "max": 1, "extra": true }))
-            .build()
-            .validate();
-        println!("{res:?}");
+        res = new_val_req(json!({ "min": 1, "max": 1, "extra": true })).validate();
         assert_matches!(res, Ok(ValidationOutcome::InvalidData { .. }));
         assert_matches!(
             ValidationRequest::builder()
@@ -181,7 +116,6 @@ mod test {
                     .build(),
             ],
         };
-        println!("{outcome:?}");
         assert_eq!(
             outcome.to_value(),
             json!({
@@ -226,14 +160,12 @@ mod test {
             .data(json!(1))
             .build()
             .validate();
-        println!("{res:?}");
         assert_matches!(res, Err(ValidationError::InvalidSchema { .. }));
         res = ValidationRequest::builder()
             .schema(json!({ "properties": true }))
             .data(json!(1))
             .build()
             .validate();
-        println!("{res:?}");
         assert_matches!(res, Err(ValidationError::InvalidSchema { .. }));
     }
 }
