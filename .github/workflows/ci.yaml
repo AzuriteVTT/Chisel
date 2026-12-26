@@ -11,6 +11,24 @@ permissions:
     contents: read
 
 jobs:
+    docs:
+        name: Docs quality
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out Chisel
+              uses: actions/checkout@v6
+
+            - name: Install stable Rust
+              uses: dtolnay/rust-toolchain@stable
+
+            - name: Cache Rust dependencies
+              uses: Swatinem/rust-cache@v2
+
+            - name: Assert docs quality
+              env:
+                  RUSTDOCFLAGS: -D warnings
+              run: cargo doc --locked --no-deps
+
     formatting:
         name: Formatting
         runs-on: ubuntu-latest
@@ -43,6 +61,23 @@ jobs:
 
             - name: Run Clippy
               run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+    security:
+        name: Security audit
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out Chisel
+              uses: actions/checkout@v6
+
+            # i don't think i need to install stable rust here it's just checking Cargo.toml /shrug
+
+            - name: Install cargo-audit
+              uses: taiki-e/install-action@v2
+              with:
+                  tool: cargo-audit
+
+            - name: Security audit
+              run: cargo audit
 
     # test job is on multiple os' JIC; formatting + linting are text based so i don't think they require platform dependency?
     test:
