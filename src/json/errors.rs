@@ -153,19 +153,19 @@ impl ToJson for BaseUriError {
         match self {
             Self::Path { path, source } => json!({
                 "status": "json_base_uri_error",
-                "origin": "path",
+                "kind": "path",
                 "path": path.to_string_lossy(),
                 "message": source.to_string(),
             }),
             Self::FileUri { path } => json!({
                 "status": "json_base_uri_error",
-                "origin": "file_uri",
+                "kind": "file_uri",
                 "path": path.to_string_lossy(),
                 "message": format!("Could not convert {} to a file URI", path.display()),
             }),
             Self::InvalidUri { uri, source } => json!({
                 "status": "json_base_uri_error",
-                "origin": "invalid_uri",
+                "kind": "invalid_uri",
                 "uri": uri,
                 "message": source.to_string(),
             }),
