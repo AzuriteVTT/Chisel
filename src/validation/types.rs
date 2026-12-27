@@ -8,8 +8,24 @@ use thiserror::Error;
 use crate::traits::{HasDiagnostics, ToJson};
 
 #[derive(Builder, Debug, Default, Deserialize)]
-pub struct ValidationContext {
+pub struct ValidationRequestContext {
     pub base_uri: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ValidationInput {
+    pub schema: Option<Value>,
+    pub data: Value,
+
+    #[serde(default)]
+    pub context: ValidationInputContext,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ValidationInputContext {
+    pub base_uri: Option<String>,
+    pub base_uri_schema: Option<String>,
+    pub base_uri_data: Option<String>,
 }
 
 #[derive(Builder, Debug, Deserialize)]
@@ -18,7 +34,7 @@ pub struct ValidationRequest {
     pub data: Value,
     #[builder(default)]
     #[serde(default)]
-    pub context: ValidationContext,
+    pub context: ValidationRequestContext,
 }
 
 impl ValidationRequest {

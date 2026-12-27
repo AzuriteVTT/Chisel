@@ -1,15 +1,17 @@
 //! Command-line interface for the `chisel` validator.
 
 use std::fs;
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use chisel::{
     DocumentOrigin, HasDiagnostics, JsonDocument, JsonError, SchemaDiscoveryError, ToJson,
-    ValidationContext, ValidationError, ValidationOutcome, ValidationRequest,
+    ValidationError, ValidationInput, ValidationOutcome, ValidationRequest,
+    ValidationRequestContext,
 };
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
 
 /// Parsed command-line arguments.
@@ -38,10 +40,22 @@ enum Commands {
             ArgGroup::new("data_source")
                 .required(true)
                 .multiple(false)
-                .args(["data_file", "data_json"])
+                .args(["data_file", "data_json", "stdin"])
         )
     )]
     Validate {
+        /// Read an entire validation request from standard input.
+        #[arg(
+            long,
+            conflicts_with_all = [
+                "schema_file",
+                "schema_json",
+                "base_uri",
+                "base_uri_schema",
+                "base_uri_data",
+            ]
+        )]
+        stdin: bool,
         /// Path to the JSON Schema file.
         #[arg(long)]
         schema_file: Option<PathBuf>,
@@ -80,6 +94,50 @@ enum OutputFormat {
     Json,
 }
 
+#[derive(Debug, thiserror::Error)]
+enum StdinRequestError {
+    #[error("base_uri cannot be combined with base_uri_schema or base_uri_data")]
+    ConflictingBaseUris,
+
+    #[error("Invalid validation request: {0}")]
+    InvalidRequest(#[source] serde_json::Error),
+
+    #[error("Unable to parse validation request: {0}")]
+    Parse(#[source] serde_json::Error),
+
+    #[error(transparent)]
+    Preparation(#[from] JsonError),
+
+    #[error("Unable to read stdin: {0}")]
+    Read(#[source] std::io::Error),
+}
+
+impl ToJson for StdinRequestError {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::ConflictingBaseUris => json!({
+                "status": "invalid_request",
+                "kind": "conflicting_base_uris",
+                "message": self.to_string(),
+            }),
+            Self::InvalidRequest(_) => json!({
+                "status": "invalid_request",
+                "kind": "invalid_structure",
+                "message": self.to_string(),
+            }),
+            Self::Parse(_) => json!({
+                "status": "stdin_parse_error",
+                "message": self.to_string(),
+            }),
+            Self::Read(_) => json!({
+                "status": "stdin_read_error",
+                "message": self.to_string(),
+            }),
+            Self::Preparation(error) => error.to_value(),
+        }
+    }
+}
+
 /// Process exit codes used by the Chisel CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -100,6 +158,8 @@ enum ChiselExitCode {
     InvalidBaseUri = 6,
     /// A schema could not be supplied or discovered for the data.
     NoDiscoveredSchema = 7,
+    /// The supplied validation request is structurally or semantically invalid.
+    InvalidRequest = 8,
 }
 
 impl From<ChiselExitCode> for ExitCode {
@@ -114,6 +174,41 @@ impl From<&JsonError> for ChiselExitCode {
             JsonError::BaseUri(_) => Self::InvalidBaseUri,
             JsonError::SchemaDiscovery(_) => Self::NoDiscoveredSchema,
         }
+    }
+}
+
+impl From<&StdinRequestError> for ChiselExitCode {
+    fn from(error: &StdinRequestError) -> Self {
+        match error {
+            StdinRequestError::Read(_) => Self::IoError,
+            StdinRequestError::Parse(_) => Self::JsonParseError,
+            StdinRequestError::InvalidRequest(_) | StdinRequestError::ConflictingBaseUris => {
+                Self::InvalidRequest
+            },
+            StdinRequestError::Preparation(error) => error.into(),
+        }
+    }
+}
+
+fn execute_validation(request: &ValidationRequest, format: OutputFormat) -> ChiselExitCode {
+    match request.validate() {
+        Ok(report @ ValidationOutcome::Valid) => print_report(
+            &report,
+            format,
+            "Validation successful",
+            ChiselExitCode::Success,
+        ),
+
+        Ok(report @ ValidationOutcome::InvalidData { .. }) => {
+            print_report(&report, format, "Invalid data", ChiselExitCode::InvalidData)
+        },
+
+        Err(report @ ValidationError::InvalidSchema { .. }) => print_report(
+            &report,
+            format,
+            "Invalid schema",
+            ChiselExitCode::InvalidSchema,
+        ),
     }
 }
 
@@ -137,12 +232,16 @@ fn load_json(input: &InputSource) -> Result<JsonDocument, JsonError> {
     }
 }
 
-fn print_load_error(error: &JsonError, format: OutputFormat) -> ChiselExitCode {
+fn print_error(
+    error: &(impl ToJson + std::fmt::Display),
+    format: OutputFormat,
+    code: ChiselExitCode,
+) -> ChiselExitCode {
     match format {
         OutputFormat::Json => println!("{:#}", error.to_value()),
         OutputFormat::Text => eprintln!("{error}"),
     }
-    error.into()
+    code
 }
 
 /// Prints a validation report in the requested format.
@@ -196,8 +295,8 @@ fn select_source(file: Option<PathBuf>, json: Option<String>) -> Option<InputSou
 fn resolve_context(
     document: &JsonDocument,
     base_uri: Option<&str>,
-) -> Result<ValidationContext, JsonError> {
-    Ok(ValidationContext {
+) -> Result<ValidationRequestContext, JsonError> {
+    Ok(ValidationRequestContext {
         base_uri: resolve_base_uri(document, base_uri)?.map(|uri| uri.to_string()),
     })
 }
@@ -259,7 +358,11 @@ fn load_schema_uri(uri: &Url) -> Result<JsonDocument, JsonError> {
     // 4. has any fragments
     //
     // TODO: handle all of the above
-    if uri.scheme() != "file" || !matches!(uri.host_str(), None | Some("localhost")) {
+    if uri.scheme() != "file"
+        || !matches!(uri.host_str(), None | Some("localhost"))
+        || uri.query().is_some()
+        || uri.fragment().is_some()
+    {
         return Err(SchemaDiscoveryError::NonFilePathUri {
             uri: uri.to_string(),
         }
@@ -275,6 +378,26 @@ fn load_schema_uri(uri: &Url) -> Result<JsonDocument, JsonError> {
     load_json(&InputSource::File(path))
 }
 
+fn prepare_input(input: ValidationInput) -> Result<ValidationRequest, StdinRequestError> {
+    let ctx = input.context;
+
+    if ctx.base_uri.is_some() && (ctx.base_uri_schema.is_some() || ctx.base_uri_data.is_some()) {
+        return Err(StdinRequestError::ConflictingBaseUris);
+    }
+
+    let base_uri_schema = ctx.base_uri_schema.as_deref().or(ctx.base_uri.as_deref());
+    let base_uri_data = ctx.base_uri_data.as_deref().or(ctx.base_uri.as_deref());
+    let schema = input.schema.map(JsonDocument::from);
+    let data = JsonDocument::from(input.data);
+
+    Ok(prepare_documents(
+        schema,
+        data,
+        base_uri_schema,
+        base_uri_data,
+    )?)
+}
+
 /// Loads the schema and data, resolves the base URI, and builds a validation request.
 fn prepare_request(
     schema: Option<&InputSource>,
@@ -282,18 +405,53 @@ fn prepare_request(
     base_uri_schema: Option<&str>,
     base_uri_data: Option<&str>,
 ) -> Result<ValidationRequest, JsonError> {
-    let data_doc = load_json(data)?;
-    let schema_doc = match schema {
-        Some(input) => load_json(input)?,
-        None => load_schema_uri(&resolve_schema_uri(&data_doc, base_uri_data)?)?,
+    let data = load_json(data)?;
+    let schema = schema.map(load_json).transpose()?;
+    prepare_documents(schema, data, base_uri_schema, base_uri_data)
+}
+
+fn prepare_documents(
+    schema: Option<JsonDocument>,
+    data: JsonDocument,
+    base_uri_schema: Option<&str>,
+    base_uri_data: Option<&str>,
+) -> Result<ValidationRequest, JsonError> {
+    let document = match schema {
+        Some(doc) => doc,
+        None => load_schema_uri(&resolve_schema_uri(&data, base_uri_data)?)?,
     };
-    let context = resolve_context(&schema_doc, base_uri_schema)?;
+
+    let context = resolve_context(&document, base_uri_schema)?;
 
     Ok(ValidationRequest::builder()
-        .schema(schema_doc.contents)
-        .data(data_doc.contents)
+        .schema(document.contents)
+        .data(data.contents)
         .context(context)
         .build())
+}
+
+fn read_validation_input() -> Result<ValidationInput, StdinRequestError> {
+    let mut bytes = Vec::new();
+
+    io::stdin()
+        .lock()
+        .read_to_end(&mut bytes)
+        .map_err(StdinRequestError::Read)?;
+
+    let json: Value = serde_json::from_slice(&bytes).map_err(StdinRequestError::Parse)?;
+
+    let input = serde_json::from_value(json).map_err(StdinRequestError::InvalidRequest)?;
+
+    Ok(input)
+}
+
+fn run_stdin(format: OutputFormat) -> ChiselExitCode {
+    let request = match read_validation_input().and_then(prepare_input) {
+        Ok(req) => req,
+        Err(error) => return print_error(&error, format, (&error).into()),
+    };
+
+    execute_validation(&request, format)
 }
 
 /// Loads the schema and data, validates, and prints the resulting report.
@@ -311,28 +469,12 @@ fn run_validate(
     base_uri_data: Option<&str>,
     format: OutputFormat,
 ) -> ChiselExitCode {
-    let req = match prepare_request(schema.as_ref(), &data, base_uri_schema, base_uri_data) {
+    let request = match prepare_request(schema.as_ref(), &data, base_uri_schema, base_uri_data) {
         Ok(req) => req,
-        Err(error) => return print_load_error(&error, format),
+        Err(error) => return print_error(&error, format, (&error).into()),
     };
 
-    match req.validate() {
-        Ok(report @ ValidationOutcome::Valid) => print_report(
-            &report,
-            format,
-            "Validation successful",
-            ChiselExitCode::Success,
-        ),
-        Ok(report @ ValidationOutcome::InvalidData { .. }) => {
-            print_report(&report, format, "Invalid data", ChiselExitCode::InvalidData)
-        },
-        Err(report @ ValidationError::InvalidSchema { .. }) => print_report(
-            &report,
-            format,
-            "Invalid schema",
-            ChiselExitCode::InvalidSchema,
-        ),
-    }
+    execute_validation(&request, format)
 }
 
 fn main() -> ExitCode {
@@ -342,6 +484,7 @@ fn main() -> ExitCode {
     let args = Args::parse();
     match args.command {
         Commands::Validate {
+            stdin,
             schema_file,
             schema_json,
             data_file,
@@ -350,6 +493,10 @@ fn main() -> ExitCode {
             base_uri_data,
             base_uri_schema,
         } => {
+            if stdin {
+                return run_stdin(args.format).into();
+            }
+
             let schema = select_source(schema_file, schema_json);
             let Some(data) = select_source(data_file, data_json) else {
                 return ChiselExitCode::InvalidArguments.into();
