@@ -54,9 +54,15 @@ enum Commands {
         /// JSON data supplied directly.
         #[arg(long)]
         data_json: Option<String>,
-        /// Base URI to resolve reference paths against.
-        #[arg(long)]
+        /// Overrides both schema and data base URIs.
+        #[arg(long, conflicts_with_all = ["base_uri_schema", "base_uri_data"])]
         base_uri: Option<String>,
+        /// Overrides the schema's base URI.
+        #[arg(long)]
+        base_uri_schema: Option<String>,
+        /// Overrides the data's base URI.
+        #[arg(long)]
+        base_uri_data: Option<String>,
     },
 }
 
@@ -216,7 +222,7 @@ fn resolve_base_uri(
     })
 }
 
-fn resolve_schema_uri(data: &JsonDocument, data_base_uri: Option<&str>) -> Result<Url, JsonError> {
+fn resolve_schema_uri(data: &JsonDocument, base_uri_data: Option<&str>) -> Result<Url, JsonError> {
     let declared = data
         .declared_schema()?
         .ok_or(SchemaDiscoveryError::MissingSchema)?;
@@ -224,7 +230,7 @@ fn resolve_schema_uri(data: &JsonDocument, data_base_uri: Option<&str>) -> Resul
     match Url::parse(declared) {
         Ok(url) => Ok(url),
         Err(url::ParseError::RelativeUrlWithoutBase) => {
-            let base = resolve_base_uri(data, data_base_uri)?.ok_or_else(|| {
+            let base = resolve_base_uri(data, base_uri_data)?.ok_or_else(|| {
                 SchemaDiscoveryError::MissingBaseUri {
                     uri: declared.to_string(),
                 }
@@ -246,7 +252,14 @@ fn resolve_schema_uri(data: &JsonDocument, data_base_uri: Option<&str>) -> Resul
 }
 
 fn load_schema_uri(uri: &Url) -> Result<JsonDocument, JsonError> {
-    if uri.scheme() != "file" {
+    // Deny the URI if either:
+    // 1. it is not a file (doesn't have the `file://` scheme);
+    // 2. if the URI points somewhere not on the host machine;
+    // 3. has any queries; or
+    // 4. has any fragments
+    //
+    // TODO: handle all of the above
+    if uri.scheme() != "file" || !matches!(uri.host_str(), None | Some("localhost")) {
         return Err(SchemaDiscoveryError::NonFilePathUri {
             uri: uri.to_string(),
         }
@@ -266,14 +279,15 @@ fn load_schema_uri(uri: &Url) -> Result<JsonDocument, JsonError> {
 fn prepare_request(
     schema: Option<&InputSource>,
     data: &InputSource,
-    base_uri: Option<&str>,
+    base_uri_schema: Option<&str>,
+    base_uri_data: Option<&str>,
 ) -> Result<ValidationRequest, JsonError> {
     let data_doc = load_json(data)?;
     let schema_doc = match schema {
         Some(input) => load_json(input)?,
-        None => load_schema_uri(&resolve_schema_uri(&data_doc, None)?)?,
+        None => load_schema_uri(&resolve_schema_uri(&data_doc, base_uri_data)?)?,
     };
-    let context = resolve_context(&schema_doc, base_uri)?;
+    let context = resolve_context(&schema_doc, base_uri_schema)?;
 
     Ok(ValidationRequest::builder()
         .schema(schema_doc.contents)
@@ -293,10 +307,11 @@ fn prepare_request(
 fn run_validate(
     schema: Option<InputSource>,
     data: InputSource,
-    base_uri: Option<String>,
+    base_uri_schema: Option<&str>,
+    base_uri_data: Option<&str>,
     format: OutputFormat,
 ) -> ChiselExitCode {
-    let req = match prepare_request(schema.as_ref(), &data, base_uri.as_deref()) {
+    let req = match prepare_request(schema.as_ref(), &data, base_uri_schema, base_uri_data) {
         Ok(req) => req,
         Err(error) => return print_load_error(&error, format),
     };
@@ -332,13 +347,17 @@ fn main() -> ExitCode {
             data_file,
             data_json,
             base_uri,
+            base_uri_data,
+            base_uri_schema,
         } => {
             let schema = select_source(schema_file, schema_json);
             let Some(data) = select_source(data_file, data_json) else {
                 return ChiselExitCode::InvalidArguments.into();
             };
+            let base_uri_schema = base_uri_schema.as_deref().or(base_uri.as_deref());
+            let base_uri_data = base_uri_data.as_deref().or(base_uri.as_deref());
 
-            run_validate(schema, data, base_uri, args.format).into()
+            run_validate(schema, data, base_uri_schema, base_uri_data, args.format).into()
         },
     }
 }
