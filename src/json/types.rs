@@ -4,6 +4,8 @@ use bon::Builder;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::SchemaDiscoveryError;
+
 /// Represents a loaded document.
 #[derive(Builder, Debug)]
 pub struct JsonDocument {
@@ -22,8 +24,18 @@ impl From<Value> for JsonDocument {
 }
 
 impl JsonDocument {
-    pub fn declared_schema(&self) -> Option<&str> {
-        self.contents.get("$schema").and_then(Value::as_str)
+    pub fn declared_schema(&self) -> Result<Option<&str>, SchemaDiscoveryError> {
+        Ok(match self.contents.get("$schema") {
+            None => None,
+            Some(value) => {
+                let schema = value
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or(SchemaDiscoveryError::InvalidDeclaration)?;
+
+                Some(schema.trim())
+            },
+        })
     }
 }
 

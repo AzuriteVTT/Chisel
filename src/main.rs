@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use chisel::{
-    DocumentOrigin, HasDiagnostics, JsonDocument, JsonError, ToJson, ValidationContext,
-    ValidationError, ValidationOutcome, ValidationRequest,
+    DocumentOrigin, HasDiagnostics, JsonDocument, JsonError, SchemaDiscoveryError, ToJson,
+    ValidationContext, ValidationError, ValidationOutcome, ValidationRequest,
 };
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use serde_json::Value;
@@ -28,10 +28,8 @@ struct Args {
 #[derive(Debug, Subcommand)]
 enum Commands {
     #[command(
-        // Exactly one of "--schema_file" and "--schema_json" is required
         group(
             ArgGroup::new("schema_source")
-                .required(true)
                 .multiple(false)
                 .args(["schema_file", "schema_json"])
         ),
@@ -94,6 +92,8 @@ enum ChiselExitCode {
     JsonParseError = 5,
     /// The supplied context could not form a valid base URI.
     InvalidBaseUri = 6,
+    /// A schema could not be supplied or discovered for the data.
+    NoDiscoveredSchema = 7,
 }
 
 impl From<ChiselExitCode> for ExitCode {
@@ -106,6 +106,7 @@ impl From<&JsonError> for ChiselExitCode {
             JsonError::Io(_) => Self::IoError,
             JsonError::Parse(_) => Self::JsonParseError,
             JsonError::BaseUri(_) => Self::InvalidBaseUri,
+            JsonError::SchemaDiscovery(_) => Self::NoDiscoveredSchema,
         }
     }
 }
@@ -190,34 +191,88 @@ fn resolve_context(
     document: &JsonDocument,
     base_uri: Option<&str>,
 ) -> Result<ValidationContext, JsonError> {
-    let uri = match base_uri {
-        Some(uri) => Url::parse(uri).map_err(|source| JsonError::invalid_uri(uri, source))?,
+    Ok(ValidationContext {
+        base_uri: resolve_base_uri(document, base_uri)?.map(|uri| uri.to_string()),
+    })
+}
+
+fn resolve_base_uri(
+    document: &JsonDocument,
+    base_uri: Option<&str>,
+) -> Result<Option<Url>, JsonError> {
+    Ok(match base_uri {
+        Some(uri) => Some(Url::parse(uri).map_err(|source| JsonError::invalid_uri(uri, source))?),
         None => match &document.origin {
-            DocumentOrigin::Inline => return Ok(ValidationContext::default()),
-            DocumentOrigin::Uri(uri) => {
-                Url::parse(uri).map_err(|source| JsonError::invalid_uri(uri.as_str(), source))?
-            },
+            DocumentOrigin::Inline => None,
+            DocumentOrigin::Uri(uri) => Some(
+                Url::parse(uri).map_err(|source| JsonError::invalid_uri(uri.as_str(), source))?,
+            ),
             DocumentOrigin::File(path) => {
                 let absolute = std::path::absolute(path)
                     .map_err(|source| JsonError::base_uri_path(path, source))?;
-                Url::from_file_path(&absolute).map_err(|_| JsonError::base_uri_file(path))?
+                Some(Url::from_file_path(&absolute).map_err(|_| JsonError::base_uri_file(path))?)
             },
         },
-    };
+    })
+}
 
-    Ok(ValidationContext::builder()
-        .base_uri(uri.to_string())
-        .build())
+fn resolve_schema_uri(data: &JsonDocument, data_base_uri: Option<&str>) -> Result<Url, JsonError> {
+    let declared = data
+        .declared_schema()?
+        .ok_or(SchemaDiscoveryError::MissingSchema)?;
+
+    match Url::parse(declared) {
+        Ok(url) => Ok(url),
+        Err(url::ParseError::RelativeUrlWithoutBase) => {
+            let base = resolve_base_uri(data, data_base_uri)?.ok_or_else(|| {
+                SchemaDiscoveryError::MissingBaseUri {
+                    uri: declared.to_string(),
+                }
+            })?;
+
+            Ok(base
+                .join(declared)
+                .map_err(|source| SchemaDiscoveryError::InvalidSchemaUri {
+                    uri: declared.to_string(),
+                    source,
+                })?)
+        },
+        Err(source) => Err(SchemaDiscoveryError::InvalidSchemaUri {
+            uri: declared.to_string(),
+            source,
+        }
+        .into()),
+    }
+}
+
+fn load_schema_uri(uri: &Url) -> Result<JsonDocument, JsonError> {
+    if uri.scheme() != "file" {
+        return Err(SchemaDiscoveryError::NonFilePathUri {
+            uri: uri.to_string(),
+        }
+        .into());
+    }
+
+    let path = uri
+        .to_file_path()
+        .map_err(|_| SchemaDiscoveryError::NonFilePathUri {
+            uri: uri.to_string(),
+        })?;
+
+    load_json(&InputSource::File(path))
 }
 
 /// Loads the schema and data, resolves the base URI, and builds a validation request.
 fn prepare_request(
-    schema: &InputSource,
+    schema: Option<&InputSource>,
     data: &InputSource,
     base_uri: Option<&str>,
 ) -> Result<ValidationRequest, JsonError> {
-    let schema_doc = load_json(schema)?;
     let data_doc = load_json(data)?;
+    let schema_doc = match schema {
+        Some(input) => load_json(input)?,
+        None => load_schema_uri(&resolve_schema_uri(&data_doc, None)?)?,
+    };
     let context = resolve_context(&schema_doc, base_uri)?;
 
     Ok(ValidationRequest::builder()
@@ -236,12 +291,12 @@ fn prepare_request(
 /// - `base_uri`: `Option<String>` - An explicit base URI overriding automatic base URI derivation.
 /// - `format`: [`OutputFormat`] - How the report should be rendered.
 fn run_validate(
-    schema: InputSource,
+    schema: Option<InputSource>,
     data: InputSource,
     base_uri: Option<String>,
     format: OutputFormat,
 ) -> ChiselExitCode {
-    let req = match prepare_request(&schema, &data, base_uri.as_deref()) {
+    let req = match prepare_request(schema.as_ref(), &data, base_uri.as_deref()) {
         Ok(req) => req,
         Err(error) => return print_load_error(&error, format),
     };
@@ -278,14 +333,36 @@ fn main() -> ExitCode {
             data_json,
             base_uri,
         } => {
-            let Some(schema) = select_source(schema_file, schema_json) else {
-                return ChiselExitCode::InvalidArguments.into();
-            };
+            let schema = select_source(schema_file, schema_json);
             let Some(data) = select_source(data_file, data_json) else {
                 return ChiselExitCode::InvalidArguments.into();
             };
 
             run_validate(schema, data, base_uri, args.format).into()
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use url::Url;
+
+    use crate::load_schema_uri;
+
+    #[test]
+    fn load_local_schema_uri() {
+        let dir = tempfile::tempdir().expect("Temporary directory creation should succeed");
+        let path = dir.path().join("schema.json");
+
+        std::fs::write(&path, r#"{"type": "integer"}"#)
+            .unwrap_or_else(|e| panic!("Write to temporary file at {path:?} should succeed: {e}"));
+
+        let uri = Url::from_file_path(&path)
+            .unwrap_or_else(|_| panic!("Creation of URL from {path:?} should succeed"));
+        let doc = load_schema_uri(&uri).unwrap_or_else(|e| {
+            panic!("Should be able to create JsonDocument from file at {path:?}: {e}")
+        });
+
+        assert_eq!(doc.contents, serde_json::json!({"type": "integer"}));
     }
 }

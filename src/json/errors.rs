@@ -22,6 +22,19 @@ pub enum JsonError {
     /// A base URI could not be established for the document.
     #[error(transparent)]
     BaseUri(#[from] BaseUriError),
+    #[error(transparent)]
+    SchemaDiscovery(#[from] SchemaDiscoveryError),
+}
+
+impl ToJson for JsonError {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Io(e) => e.to_value(),
+            Self::Parse(e) => e.to_value(),
+            Self::BaseUri(e) => e.to_value(),
+            Self::SchemaDiscovery(e) => e.to_value(),
+        }
+    }
 }
 
 impl JsonError {
@@ -67,16 +80,6 @@ impl JsonError {
 
     pub fn base_uri_file(path: impl Into<PathBuf>) -> Self {
         BaseUriError::FileUri { path: path.into() }.into()
-    }
-}
-
-impl ToJson for JsonError {
-    fn to_value(&self) -> Value {
-        match self {
-            Self::Io(e) => e.to_value(),
-            Self::Parse(e) => e.to_value(),
-            Self::BaseUri(e) => e.to_value(),
-        }
     }
 }
 
@@ -168,6 +171,68 @@ impl ToJson for BaseUriError {
                 "kind": "invalid_uri",
                 "uri": uri,
                 "message": source.to_string(),
+            }),
+        }
+    }
+}
+
+/// A schema could not be discovered from the supplied data.
+#[derive(Debug, Error)]
+pub enum SchemaDiscoveryError {
+    /// The document's `$schema` property was present but not a non-empty string.
+    #[error("The document's $schema property must be a non-empty string")]
+    InvalidDeclaration,
+
+    /// The declared schema URI could not be parsed or resolved.
+    #[error("Unable to resolve schema URI {uri}: {source}")]
+    InvalidSchemaUri {
+        uri: String,
+        source: url::ParseError,
+    },
+
+    /// A relative schema URI was declared but no base URI was available.
+    #[error("Cannot resolve relative schema URI {uri} without a base URI")]
+    MissingBaseUri { uri: String },
+
+    /// Neither a schema argument nor a `$schema` declaration was provided.
+    #[error("No schema has been supplied or declared")]
+    MissingSchema,
+
+    /// The schema URI did not refer to a local file path.
+    #[error("Schema URI {uri} does not refer to a local file path")]
+    NonFilePathUri { uri: String },
+}
+
+impl ToJson for SchemaDiscoveryError {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::InvalidDeclaration => json!({
+                "status": "schema_discovery_error",
+                "kind": "invalid_declaration",
+                "message": self.to_string(),
+            }),
+            Self::InvalidSchemaUri { uri, source } => json!({
+                "status": "schema_discovery_error",
+                "kind": "invalid_schema_uri",
+                "uri": uri,
+                "message": source.to_string(),
+            }),
+            Self::MissingBaseUri { uri } => json!({
+                "status": "schema_discovery_error",
+                "kind": "missing_base_uri",
+                "uri": uri,
+                "message": self.to_string(),
+            }),
+            Self::MissingSchema => json!({
+                "status": "schema_discovery_error",
+                "kind": "missing_schema",
+                "message": self.to_string(),
+            }),
+            Self::NonFilePathUri { uri } => json!({
+                "status": "schema_discovery_error",
+                "kind": "non_file_path_uri",
+                "uri": uri,
+                "message": self.to_string(),
             }),
         }
     }

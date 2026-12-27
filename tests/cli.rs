@@ -7,6 +7,7 @@ use assert_cmd::cargo::cargo_bin_cmd;
 use bon::builder;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
+use url::Url;
 
 fn schema_dir_paths() -> (TempDir, PathBuf, PathBuf) {
     let dir = tempdir().unwrap();
@@ -223,11 +224,62 @@ fn missing_schema_argument() {
         .arg("--data-file")
         .arg(data)
         .assert()
-        .code(2)
-        .stdout("");
+        .code(7)
+        .stderr("");
+    let response = json_response(&result);
 
-    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
-    assert!(stderr.contains("--schema-file"), "{stderr}");
+    assert_eq!(response["status"], "schema_discovery_error");
+    assert_eq!(response["kind"], "missing_schema");
+    assert!(!response["message"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn discovers_declared_schema() {
+    let (_dir, _schema, data) =
+        write_temp_files(r#"{"type": "object"}"#, r#"{"$schema": "schema.json"}"#);
+
+    let result = cargo_bin_cmd!("chisel")
+        .arg("validate")
+        .arg("--format")
+        .arg("json")
+        .arg("--data-file")
+        .arg(data)
+        .assert()
+        .code(0)
+        .stderr("");
+
+    assert_eq!(
+        json_response(&result),
+        json!({ "status": "valid", "diagnostics": [] })
+    );
+}
+
+#[test]
+fn discovers_declared_schema_with_base_uri() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    fs::write(&schema, r#"{"type": "object"}"#).unwrap();
+    let base_uri = Url::from_directory_path(dir.path()).unwrap();
+
+    let result = cargo_bin_cmd!("chisel")
+        .arg("validate")
+        .arg("--format")
+        .arg("json")
+        .arg("--data-json")
+        .arg(r#"{"$schema": "schema.json"}"#)
+        .arg("--base-uri")
+        .arg(base_uri.as_str())
+        .assert()
+        .code(0)
+        .stderr("");
+
+    assert_eq!(
+        json_response(&result),
+        json!({
+            "status": "valid",
+            "diagnostics": []
+        })
+    );
 }
 
 #[test]
